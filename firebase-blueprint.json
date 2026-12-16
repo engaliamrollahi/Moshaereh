@@ -1,0 +1,84 @@
+{
+  "entities": {
+    "SavedMatch": {
+      "title": "SavedMatch",
+      "description": "A completed or surrendered Moshaereh poetry duel match stored for a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID."
+        },
+        "startLetter": {
+          "type": "string",
+          "description": "Starting Persian alphabet letter of the match."
+        },
+        "starterRole": {
+          "type": "string",
+          "enum": ["USER", "AI"],
+          "description": "Who recited the first verse."
+        },
+        "userScore": {
+          "type": "integer",
+          "description": "Final score earned by the user."
+        },
+        "aiScore": {
+          "type": "integer",
+          "description": "Final score earned by the AI."
+        },
+        "userVerseCount": {
+          "type": "integer",
+          "description": "Number of verses recited by the user."
+        },
+        "aiVerseCount": {
+          "type": "integer",
+          "description": "Number of verses recited by the AI."
+        },
+        "hintsUsed": {
+          "type": "integer",
+          "description": "Number of hints requested during the match."
+        },
+        "surrendered": {
+          "type": "boolean",
+          "description": "Whether the user ended the match by surrendering."
+        },
+        "lastVersePreview": {
+          "type": "string",
+          "description": "Short preview of the final verse exchanged in the duel."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the match record was created (written with FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the match record was last updated (written with FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "startLetter",
+        "starterRole",
+        "userScore",
+        "aiScore",
+        "userVerseCount",
+        "aiVerseCount",
+        "hintsUsed",
+        "surrendered",
+        "lastVersePreview",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/matches/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/SavedMatch"
+      },
+      "description": "User-scoped history of completed Moshaereh matches."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "مشاعره",
+  "description": "بازی مشاعره فارسی با هوش مصنوعی؛ پشتیبانی از ۳۲ حرف الفبای فارسی، انتخاب حرف دستی یا تصادفی، راهنمایی شعر و نمایش امتیازات.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

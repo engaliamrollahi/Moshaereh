@@ -1,0 +1,515 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AiPoetryRepository
+import com.example.data.SavedMatch
+import com.example.data.SavedMatchRepository
+import com.example.domain.AiCallState
+import com.example.domain.CloudSaveStatus
+import com.example.domain.GamePhase
+import com.example.domain.HintSuggestion
+import com.example.domain.LetterSelectionMode
+import com.example.domain.MoshaerehUiState
+import com.example.domain.PersianAlphabet
+import com.example.domain.PlayerSide
+import com.example.domain.PoetryTurn
+import com.example.domain.RetryAction
+import com.example.domain.SavedMatchesUiState
+import com.example.domain.StarterRole
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private const val TAG = "MoshaerehViewModel"
+private const val STOP_TIMEOUT_MILLIS = 5_000L
+private const val POINTS_SINGLE_HEMISTICH = 10
+private const val POINTS_FULL_COUPLET = 15
+private const val POINTS_AI_TURN = 10
+private const val HINT_PENALTY = 3
+
+class MoshaerehViewModel(
+    private val currentUserId: String,
+    private val savedMatchRepository: SavedMatchRepository,
+    private val repository: AiPoetryRepository = AiPoetryRepository()
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(MoshaerehUiState())
+    val uiState: StateFlow<MoshaerehUiState> = _uiState.asStateFlow()
+
+    val savedMatchesState: StateFlow<SavedMatchesUiState> =
+        savedMatchRepository.observeMatches(currentUserId)
+            .map<List<SavedMatch>, SavedMatchesUiState> { matches ->
+                SavedMatchesUiState.Success(matches)
+            }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Error observing saved matches", rootError)
+                emit(
+                    SavedMatchesUiState.Error(
+                        rootError.localizedMessage ?: "خطا در دریافت تاریخچه مشاعره‌ها."
+                    )
+                )
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = SavedMatchesUiState.Loading
+            )
+
+    fun selectLetterMode(mode: LetterSelectionMode) {
+        _uiState.update { current ->
+            val updatedLetter = if (mode == LetterSelectionMode.RANDOM && current.letterSelectionMode != LetterSelectionMode.RANDOM) {
+                PersianAlphabet.randomLetter(current.selectedStartLetter)
+            } else {
+                current.selectedStartLetter
+            }
+            current.copy(
+                letterSelectionMode = mode,
+                selectedStartLetter = updatedLetter
+            )
+        }
+    }
+
+    fun selectManualLetter(letter: Char) {
+        _uiState.update {
+            it.copy(
+                letterSelectionMode = LetterSelectionMode.MANUAL,
+                selectedStartLetter = letter
+            )
+        }
+    }
+
+    fun rollRandomLetter() {
+        _uiState.update { current ->
+            current.copy(
+                letterSelectionMode = LetterSelectionMode.RANDOM,
+                selectedStartLetter = PersianAlphabet.randomLetter(excluding = current.selectedStartLetter)
+            )
+        }
+    }
+
+    fun selectStarter(starter: StarterRole) {
+        _uiState.update { it.copy(starterRole = starter) }
+    }
+
+    fun startGame() {
+        val startLetter = _uiState.value.selectedStartLetter
+        val starter = _uiState.value.starterRole
+        _uiState.update {
+            it.copy(
+                phase = GamePhase.PLAYING,
+                currentRequiredLetter = startLetter,
+                turns = emptyList(),
+                userInput = "",
+                inputError = null,
+                userScore = 0,
+                aiScore = 0,
+                hintsUsed = 0,
+                activeHint = null,
+                isHintLoading = false,
+                aiCallState = AiCallState.Idle,
+                showSurrenderDialog = false,
+                surrenderedByUser = false,
+                cloudSaveStatus = CloudSaveStatus.Idle
+            )
+        }
+        if (starter == StarterRole.AI) {
+            fetchAiOpeningVerse(startLetter)
+        }
+    }
+
+    private fun fetchAiOpeningVerse(startLetter: Char) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(aiCallState = AiCallState.Thinking) }
+            try {
+                val result = repository.generateOpeningVerse(startLetter)
+                val endLetter = PersianAlphabet.lastLetter(result.verse) ?: startLetter
+                val actualStart = PersianAlphabet.firstLetter(result.verse) ?: startLetter
+                val aiTurn = PoetryTurn(
+                    id = 1,
+                    player = PlayerSide.AI,
+                    verse = result.verse,
+                    poet = result.poet,
+                    startLetter = actualStart,
+                    endLetter = endLetter,
+                    pointsEarned = POINTS_AI_TURN,
+                    isFullCouplet = result.verse.contains("/") || result.verse.contains("\n")
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        turns = listOf(aiTurn),
+                        currentRequiredLetter = endLetter,
+                        aiScore = POINTS_AI_TURN,
+                        aiCallState = AiCallState.Idle
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Opening verse timed out", e)
+                _uiState.update {
+                    it.copy(
+                        aiCallState = AiCallState.Error(
+                            message = "زمان پاسخ‌گویی هوش مصنوعی به پایان رسید. لطفاً دوباره تلاش کنید.",
+                            retryAction = RetryAction.AI_OPENING
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Opening verse failed", e)
+                _uiState.update {
+                    it.copy(
+                        aiCallState = AiCallState.Error(
+                            message = e.localizedMessage ?: "خطا در دریافت شعر آغازین از هوش مصنوعی.",
+                            retryAction = RetryAction.AI_OPENING
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateUserInput(text: String) {
+        _uiState.update {
+            it.copy(
+                userInput = text,
+                inputError = null
+            )
+        }
+    }
+
+    fun submitUserVerse() {
+        val state = _uiState.value
+        if (state.aiCallState is AiCallState.Thinking) return
+
+        val trimmed = state.userInput.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(inputError = "لطفاً یک مصراع یا بیت شعر بنویسید.") }
+            return
+        }
+
+        val firstChar = PersianAlphabet.firstLetter(trimmed)
+        if (firstChar == null) {
+            _uiState.update { it.copy(inputError = "لطفاً شعر را با حروف فارسی وارد کنید.") }
+            return
+        }
+
+        val required = state.currentRequiredLetter
+        if (firstChar != required) {
+            _uiState.update {
+                it.copy(
+                    inputError = "شعر شما با حرف «$firstChar» شروع شده، اما باید با حرف «$required» (${PersianAlphabet.displayName(required)}) شروع شود."
+                )
+            }
+            return
+        }
+
+        val endChar = PersianAlphabet.lastLetter(trimmed)
+        if (endChar == null) {
+            _uiState.update { it.copy(inputError = "حرف پایانی معتبری در شعر یافت نشد.") }
+            return
+        }
+
+        val normalizedInput = PersianAlphabet.normalizedForComparison(trimmed)
+        val isDuplicate = state.turns.any {
+            PersianAlphabet.normalizedForComparison(it.verse) == normalizedInput
+        }
+        if (isDuplicate) {
+            _uiState.update {
+                it.copy(inputError = "این بیت قبلاً در همین مشاعره استفاده شده است! بیت دیگری بگویید.")
+            }
+            return
+        }
+
+        val previousVerses = state.turns.map { it.verse }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    inputError = null,
+                    aiCallState = AiCallState.Thinking
+                )
+            }
+            try {
+                val aiResult = repository.validateAndReply(
+                    userVerse = trimmed,
+                    requiredStartLetter = required,
+                    expectedAiStartLetter = endChar,
+                    previousVerses = previousVerses
+                )
+
+                if (!aiResult.isValidVerse) {
+                    _uiState.update {
+                        it.copy(
+                            inputError = aiResult.validationMessage.ifBlank {
+                                "متن واردشده به نظر یک مصراع یا بیت شعر معتبر فارسی نیست."
+                            },
+                            aiCallState = AiCallState.Idle
+                        )
+                    }
+                    return@launch
+                }
+
+                val isCouplet = aiResult.isFullCouplet || trimmed.contains("/") || trimmed.contains("\n")
+                val earnedPoints = if (isCouplet) POINTS_FULL_COUPLET else POINTS_SINGLE_HEMISTICH
+
+                val userTurnId = state.turns.size + 1
+                val userTurn = PoetryTurn(
+                    id = userTurnId,
+                    player = PlayerSide.USER,
+                    verse = trimmed,
+                    poet = aiResult.detectedPoet,
+                    startLetter = firstChar,
+                    endLetter = endChar,
+                    pointsEarned = earnedPoints,
+                    isFullCouplet = isCouplet
+                )
+
+                if (aiResult.aiVerse.isBlank()) {
+                    _uiState.update { current ->
+                        current.copy(
+                            turns = current.turns + userTurn,
+                            userScore = current.userScore + earnedPoints,
+                            userInput = "",
+                            activeHint = null,
+                            aiCallState = AiCallState.Error(
+                                message = "هوش مصنوعی نتوانست بیتی با حرف «$endChar» پیدا کند.",
+                                retryAction = RetryAction.NONE
+                            )
+                        )
+                    }
+                    return@launch
+                }
+
+                val aiStart = PersianAlphabet.firstLetter(aiResult.aiVerse) ?: endChar
+                val aiEnd = PersianAlphabet.lastLetter(aiResult.aiVerse) ?: endChar
+                val aiTurn = PoetryTurn(
+                    id = userTurnId + 1,
+                    player = PlayerSide.AI,
+                    verse = aiResult.aiVerse,
+                    poet = aiResult.aiPoet,
+                    startLetter = aiStart,
+                    endLetter = aiEnd,
+                    pointsEarned = POINTS_AI_TURN,
+                    isFullCouplet = aiResult.aiVerse.contains("/") || aiResult.aiVerse.contains("\n")
+                )
+
+                _uiState.update { current ->
+                    current.copy(
+                        turns = current.turns + userTurn + aiTurn,
+                        currentRequiredLetter = aiEnd,
+                        userScore = current.userScore + earnedPoints,
+                        aiScore = current.aiScore + POINTS_AI_TURN,
+                        userInput = "",
+                        inputError = null,
+                        activeHint = null,
+                        aiCallState = AiCallState.Idle
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Submit verse timed out", e)
+                _uiState.update {
+                    it.copy(
+                        aiCallState = AiCallState.Error(
+                            message = "زمان پاسخ‌گویی به پایان رسید. لطفاً دوباره ارسال کنید.",
+                            retryAction = RetryAction.USER_SUBMIT
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Submit verse failed", e)
+                _uiState.update {
+                    it.copy(
+                        aiCallState = AiCallState.Error(
+                            message = e.localizedMessage ?: "خطا در برقراری ارتباط با هوش مصنوعی.",
+                            retryAction = RetryAction.USER_SUBMIT
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestHint() {
+        val state = _uiState.value
+        if (state.isHintLoading || state.aiCallState is AiCallState.Thinking) return
+
+        val requiredLetter = state.currentRequiredLetter
+        val previousVerses = state.turns.map { it.verse }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isHintLoading = true,
+                    aiCallState = AiCallState.Idle
+                )
+            }
+            try {
+                val hint = repository.generateHint(
+                    requiredLetter = requiredLetter,
+                    previousVerses = previousVerses
+                )
+                _uiState.update { current ->
+                    current.copy(
+                        isHintLoading = false,
+                        hintsUsed = current.hintsUsed + 1,
+                        userScore = maxOf(0, current.userScore - HINT_PENALTY),
+                        activeHint = HintSuggestion(
+                            letter = requiredLetter,
+                            clue = hint.clue,
+                            suggestedVerse = hint.suggestedVerse,
+                            poet = hint.poet
+                        )
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Hint timed out", e)
+                _uiState.update {
+                    it.copy(
+                        isHintLoading = false,
+                        aiCallState = AiCallState.Error(
+                            message = "دریافت راهنمایی زمان‌بر شد. لطفاً دوباره تلاش کنید.",
+                            retryAction = RetryAction.HINT
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Hint failed", e)
+                _uiState.update {
+                    it.copy(
+                        isHintLoading = false,
+                        aiCallState = AiCallState.Error(
+                            message = e.localizedMessage ?: "خطا در دریافت راهنمایی.",
+                            retryAction = RetryAction.HINT
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyHintVerse() {
+        val hint = _uiState.value.activeHint ?: return
+        if (hint.suggestedVerse.isNotBlank()) {
+            _uiState.update {
+                it.copy(
+                    userInput = hint.suggestedVerse,
+                    inputError = null
+                )
+            }
+        }
+    }
+
+    fun dismissHint() {
+        _uiState.update { it.copy(activeHint = null) }
+    }
+
+    fun retryLastAction() {
+        val errorState = _uiState.value.aiCallState as? AiCallState.Error ?: return
+        when (errorState.retryAction) {
+            RetryAction.AI_OPENING -> fetchAiOpeningVerse(_uiState.value.selectedStartLetter)
+            RetryAction.USER_SUBMIT -> submitUserVerse()
+            RetryAction.HINT -> requestHint()
+            RetryAction.NONE -> _uiState.update { it.copy(aiCallState = AiCallState.Idle) }
+        }
+    }
+
+    fun dismissError() {
+        _uiState.update { it.copy(aiCallState = AiCallState.Idle) }
+    }
+
+    fun promptSurrender() {
+        _uiState.update { it.copy(showSurrenderDialog = true) }
+    }
+
+    fun cancelSurrender() {
+        _uiState.update { it.copy(showSurrenderDialog = false) }
+    }
+
+    fun confirmSurrender() {
+        _uiState.update {
+            it.copy(
+                showSurrenderDialog = false,
+                surrenderedByUser = true,
+                phase = GamePhase.SUMMARY,
+                aiCallState = AiCallState.Idle,
+                isHintLoading = false
+            )
+        }
+        saveCurrentMatchToCloud()
+    }
+
+    fun saveCurrentMatchToCloud() {
+        val snapshot = _uiState.value
+        if (snapshot.turns.isEmpty() || snapshot.cloudSaveStatus is CloudSaveStatus.Saving || snapshot.cloudSaveStatus is CloudSaveStatus.Saved) {
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(cloudSaveStatus = CloudSaveStatus.Saving) }
+            val result = savedMatchRepository.saveMatch(
+                startLetter = snapshot.selectedStartLetter,
+                starterRole = snapshot.starterRole.name,
+                userScore = snapshot.userScore,
+                aiScore = snapshot.aiScore,
+                userVerseCount = snapshot.userVerseCount,
+                aiVerseCount = snapshot.aiVerseCount,
+                hintsUsed = snapshot.hintsUsed,
+                surrendered = snapshot.surrenderedByUser,
+                lastVersePreview = snapshot.lastTurn?.verse.orEmpty()
+            )
+            _uiState.update { current ->
+                result.fold(
+                    onSuccess = { current.copy(cloudSaveStatus = CloudSaveStatus.Saved) },
+                    onFailure = { error ->
+                        current.copy(
+                            cloudSaveStatus = CloudSaveStatus.Error(
+                                error.localizedMessage ?: "خطا در ذخیره امتیاز در فضای ابری."
+                            )
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun deleteSavedMatch(matchId: String) {
+        viewModelScope.launch {
+            savedMatchRepository.deleteMatch(matchId)
+        }
+    }
+
+    fun backToSetup() {
+        _uiState.update {
+            it.copy(
+                phase = GamePhase.SETUP,
+                turns = emptyList(),
+                userInput = "",
+                inputError = null,
+                activeHint = null,
+                aiCallState = AiCallState.Idle,
+                showSurrenderDialog = false,
+                cloudSaveStatus = CloudSaveStatus.Idle
+            )
+        }
+    }
+}

@@ -1,0 +1,58 @@
+<resources>
+    <string name="app_name">مشاعره</string>
+    <string name="app_subtitle">نبرد ادبی با هوش مصنوعی</string>
+    <string name="setup_hero_desc">بانگ شعر و سخن؛ حرف آغازین را برگزینید و با هوش مصنوعی هم‌نوا شوید.</string>
+    <string name="letter_mode_title">نحوه انتخاب حرف آغازین</string>
+    <string name="letter_mode_manual">انتخاب دستی</string>
+    <string name="letter_mode_random">انتخاب تصادفی</string>
+    <string name="manual_grid_caption">یکی از ۳۲ حرف الفبای فارسی را انتخاب کنید:</string>
+    <string name="random_letter_caption">حرف برگزیده تصادفی:</string>
+    <string name="roll_random_button">انتخاب حرف دیگر</string>
+    <string name="starter_title">شروع‌کننده مشاعره</string>
+    <string name="starter_user">من شروع می‌کنم</string>
+    <string name="starter_ai">هوش مصنوعی شروع کند</string>
+    <string name="start_game_button">آغاز مشاعره</string>
+    <string name="version_label">نسخه ۱.۲</string>
+
+    <string name="auth_title">ورود به محفل مشاعره</string>
+    <string name="auth_subtitle">برای ذخیره تاریخچه مشاعره‌ها و امتیازات خود در فضای ابری، با حساب گوگل وارد شوید.</string>
+    <string name="auth_google_button">ورود با حساب گوگل</string>
+    <string name="auth_signing_in">در حال اتصال به حساب گوگل...</string>
+    <string name="sign_out_button">خروج</string>
+
+    <string name="history_title">تاریخچه مشاعره‌های شما</string>
+    <string name="history_empty">هنوز مشاعره‌ای در حساب شما ثبت نشده است. نخستین دور را آغاز کنید!</string>
+    <string name="history_loading">در حال بارگذاری تاریخچه ابری...</string>
+    <string name="history_delete_desc">حذف از تاریخچه</string>
+
+    <string name="duel_title">صحنه مشاعره</string>
+    <string name="required_letter_label">حرف نوبت</string>
+    <string name="user_score_label">امتیاز شما</string>
+    <string name="ai_score_label">هوش مصنوعی</string>
+    <string name="surrender_button">تسلیم</string>
+    <string name="hint_button">راهنمایی</string>
+    <string name="send_verse_button">ارسال</string>
+    <string name="verse_input_placeholder">بیت یا مصراع خود را اینجا بنویسید...</string>
+    <string name="ai_thinking_message">در حال سرودن و جست‌وجوی بیت...</string>
+    <string name="empty_duel_prompt">شما آغازگر میدان هستید! بیتی با حرف برگزیده بنویسید.</string>
+    <string name="hint_card_title">راهنمایی ادبی</string>
+    <string name="use_hint_verse">درج بیت در کادر</string>
+    <string name="retry_button">تلاش مجدد</string>
+
+    <string name="surrender_dialog_title">پایان و تسلیم؟</string>
+    <string name="surrender_dialog_body">با تسلیم شدن، این دور از مشاعره به پایان می‌رسد و کارنامه امتیازات نمایش داده می‌شود.</string>
+    <string name="surrender_confirm">بله، تسلیم می‌شوم</string>
+    <string name="surrender_cancel">ادامه بازی</string>
+
+    <string name="summary_title">پایان مشاعره</string>
+    <string name="summary_surrendered_subtitle">دور مشاعره با اعلام تسلیم به پایان رسید</string>
+    <string name="summary_user_verses">ابیات شما</string>
+    <string name="summary_ai_verses">ابیات هوش مصنوعی</string>
+    <string name="summary_hints_used">راهنمایی‌ها</string>
+    <string name="summary_history_title">دفتر ابیات این دور</string>
+    <string name="summary_no_verses">در این دور بیتی ثبت نشد.</string>
+    <string name="summary_saving_cloud">در حال ذخیره در حساب ابری...</string>
+    <string name="summary_saved_cloud">امتیاز در حساب ابری شما ثبت شد</string>
+    <string name="play_again_button">مشاعره دوباره</string>
+    <string name="change_settings_button">تغییر تنظیمات و حرف</string>
+</resources>

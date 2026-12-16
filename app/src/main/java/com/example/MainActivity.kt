@@ -1,0 +1,160 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.SavedMatchRepository
+import com.example.domain.GamePhase
+import com.example.ui.MoshaerehViewModel
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.signOut
+import com.example.ui.screens.DuelScreen
+import com.example.ui.screens.SetupScreen
+import com.example.ui.screens.SummaryScreen
+import com.example.ui.theme.MoshaerehTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+
+internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+    val listener = FirebaseAuth.AuthStateListener { auth ->
+        trySend(auth.currentUser)
+    }
+    addAuthStateListener(listener)
+    awaitClose { removeAuthStateListener(listener) }
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Configure Firebase App Check with launch intent before any UI or ViewModels.
+        configureAppCheck(this, intent)
+
+        enableEdgeToEdge()
+        setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MoshaerehTheme {
+                    AppNavigation()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+
+    if (user == null) {
+        AuthScreen(onAuthSuccess = {})
+    } else {
+        key(user.uid) {
+            AuthenticatedAppContent(
+                currentUserId = user.uid,
+                userDisplayName = user.displayName?.takeIf { it.isNotBlank() }
+                    ?: user.email?.takeIf { it.isNotBlank() }
+                    ?: "شاعر مهمان"
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedAppContent(
+    currentUserId: String,
+    userDisplayName: String
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: MoshaerehViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                MoshaerehViewModel(
+                    currentUserId = currentUserId,
+                    savedMatchRepository = SavedMatchRepository(db)
+                )
+            }
+        }
+    )
+
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val savedMatchesState by viewModel.savedMatchesState.collectAsStateWithLifecycle()
+
+    AnimatedContent(
+        targetState = state.phase,
+        label = "game_phase_transition",
+        modifier = Modifier.fillMaxSize()
+    ) { phase ->
+        when (phase) {
+            GamePhase.SETUP -> SetupScreen(
+                state = state,
+                userDisplayName = userDisplayName,
+                savedMatchesState = savedMatchesState,
+                onSelectLetterMode = viewModel::selectLetterMode,
+                onSelectManualLetter = viewModel::selectManualLetter,
+                onRollRandomLetter = viewModel::rollRandomLetter,
+                onSelectStarter = viewModel::selectStarter,
+                onStartGame = viewModel::startGame,
+                onDeleteMatch = viewModel::deleteSavedMatch,
+                onSignOut = {
+                    signOut(credentialManager = credentialManager, scope = scope)
+                }
+            )
+
+            GamePhase.PLAYING -> DuelScreen(
+                state = state,
+                onUserInputChange = viewModel::updateUserInput,
+                onSubmitVerse = viewModel::submitUserVerse,
+                onRequestHint = viewModel::requestHint,
+                onApplyHintVerse = viewModel::applyHintVerse,
+                onDismissHint = viewModel::dismissHint,
+                onPromptSurrender = viewModel::promptSurrender,
+                onCancelSurrender = viewModel::cancelSurrender,
+                onConfirmSurrender = viewModel::confirmSurrender,
+                onRetryAction = viewModel::retryLastAction,
+                onDismissError = viewModel::dismissError
+            )
+
+            GamePhase.SUMMARY -> SummaryScreen(
+                state = state,
+                onRetryCloudSave = viewModel::saveCurrentMatchToCloud,
+                onPlayAgain = viewModel::startGame,
+                onBackToSetup = viewModel::backToSetup
+            )
+        }
+    }
+}

@@ -1,0 +1,96 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidSavedMatch(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.userId.size() <= 128 &&
+             data.startLetter is string &&
+             data.startLetter.size() >= 1 &&
+             data.startLetter.size() <= 4 &&
+             data.starterRole in ['USER', 'AI'] &&
+             data.userScore is int &&
+             data.userScore >= 0 &&
+             data.userScore <= 100000 &&
+             data.aiScore is int &&
+             data.aiScore >= 0 &&
+             data.aiScore <= 100000 &&
+             data.userVerseCount is int &&
+             data.userVerseCount >= 0 &&
+             data.userVerseCount <= 5000 &&
+             data.aiVerseCount is int &&
+             data.aiVerseCount >= 0 &&
+             data.aiVerseCount <= 5000 &&
+             data.hintsUsed is int &&
+             data.hintsUsed >= 0 &&
+             data.hintsUsed <= 5000 &&
+             data.surrendered is bool &&
+             data.lastVersePreview is string &&
+             data.lastVersePreview.size() <= 300 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/matches/{matchId} {
+      allow get: if isOwner(userId) && isValidId(matchId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(matchId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'startLetter', 'starterRole',
+                         'userScore', 'aiScore', 'userVerseCount', 'aiVerseCount',
+                         'hintsUsed', 'surrendered', 'lastVersePreview',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'startLetter', 'starterRole',
+                         'userScore', 'aiScore', 'userVerseCount', 'aiVerseCount',
+                         'hintsUsed', 'surrendered', 'lastVersePreview',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidSavedMatch(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(matchId) &&
+                       isValidSavedMatch(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'userScore', 'aiScore', 'userVerseCount', 'aiVerseCount',
+                         'hintsUsed', 'surrendered', 'lastVersePreview', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(matchId);
+    }
+  }
+}
