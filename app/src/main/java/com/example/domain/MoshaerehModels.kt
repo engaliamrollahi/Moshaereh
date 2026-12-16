@@ -23,11 +23,17 @@ enum class GamePhase {
     SUMMARY
 }
 
+enum class VoiceGender {
+    FEMALE,
+    MALE
+}
+
 data class PoetryTurn(
     val id: Int,
     val player: PlayerSide,
     val verse: String,
     val poet: String,
+    val book: String = "",
     val startLetter: Char,
     val endLetter: Char,
     val pointsEarned: Int,
@@ -38,7 +44,8 @@ data class HintSuggestion(
     val letter: Char,
     val clue: String,
     val suggestedVerse: String,
-    val poet: String
+    val poet: String,
+    val book: String = ""
 )
 
 sealed interface AiCallState {
@@ -67,11 +74,23 @@ sealed interface CloudSaveStatus {
     data class Error(val message: String) : CloudSaveStatus
 }
 
+data class TtsPlaybackState(
+    val speakingTurnId: Int? = null,
+    val loadingTurnId: Int? = null,
+    val isPlayingAll: Boolean = false,
+    val error: String? = null
+)
+
 data class MoshaerehUiState(
     val phase: GamePhase = GamePhase.SETUP,
     val letterSelectionMode: LetterSelectionMode = LetterSelectionMode.MANUAL,
     val selectedStartLetter: Char = 'ا',
     val starterRole: StarterRole = StarterRole.USER,
+    val selectedPoetId: Int? = null,
+    val selectedPoetName: String? = null,
+    val selectedBookTitle: String? = null,
+    val voiceGender: VoiceGender = VoiceGender.FEMALE,
+    val autoReadEnabled: Boolean = false,
     val currentRequiredLetter: Char = 'ا',
     val turns: List<PoetryTurn> = emptyList(),
     val userInput: String = "",
@@ -89,4 +108,5 @@ data class MoshaerehUiState(
     val userVerseCount: Int get() = turns.count { it.player == PlayerSide.USER }
     val aiVerseCount: Int get() = turns.count { it.player == PlayerSide.AI }
     val lastTurn: PoetryTurn? get() = turns.lastOrNull()
+    val hasCustomPoetScope: Boolean get() = !selectedPoetName.isNullOrBlank()
 }

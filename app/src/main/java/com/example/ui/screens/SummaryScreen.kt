@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,14 +29,20 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -55,11 +63,19 @@ import com.example.domain.CloudSaveStatus
 import com.example.domain.MoshaerehUiState
 import com.example.domain.PlayerSide
 import com.example.domain.PoetryTurn
+import com.example.domain.TtsPlaybackState
+import com.example.domain.VoiceGender
 import com.example.ui.theme.LalezarDisplayFont
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SummaryScreen(
     state: MoshaerehUiState,
+    ttsPlaybackState: TtsPlaybackState,
+    onSetVoiceGender: (VoiceGender) -> Unit,
+    onSpeakTurn: (PoetryTurn) -> Unit,
+    onPlayAllVerses: () -> Unit,
+    onStopSpeaking: () -> Unit,
     onRetryCloudSave: () -> Unit,
     onPlayAgain: () -> Unit,
     onBackToSetup: () -> Unit,
@@ -217,12 +233,71 @@ fun SummaryScreen(
             }
 
             item {
-                Text(
-                    text = stringResource(R.string.summary_history_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.summary_history_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    if (state.turns.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = state.voiceGender == VoiceGender.FEMALE,
+                                onClick = { onSetVoiceGender(VoiceGender.FEMALE) },
+                                label = { Text(stringResource(R.string.tts_voice_female)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.RecordVoiceOver,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("summary_voice_female")
+                            )
+                            FilterChip(
+                                selected = state.voiceGender == VoiceGender.MALE,
+                                onClick = { onSetVoiceGender(VoiceGender.MALE) },
+                                label = { Text(stringResource(R.string.tts_voice_male)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.RecordVoiceOver,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("summary_voice_male")
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    if (ttsPlaybackState.isPlayingAll) onStopSpeaking() else onPlayAllVerses()
+                                },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("summary_play_all_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (ttsPlaybackState.isPlayingAll) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    stringResource(
+                                        if (ttsPlaybackState.isPlayingAll) R.string.tts_stop_all else R.string.tts_play_all
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (state.turns.isEmpty()) {
@@ -245,7 +320,18 @@ fun SummaryScreen(
                 }
             } else {
                 items(state.turns, key = { it.id }) { turn ->
-                    SummaryTurnItem(turn = turn)
+                    SummaryTurnItem(
+                        turn = turn,
+                        isSpeaking = ttsPlaybackState.speakingTurnId == turn.id,
+                        isLoadingAudio = ttsPlaybackState.loadingTurnId == turn.id,
+                        onToggleSpeak = {
+                            if (ttsPlaybackState.speakingTurnId == turn.id || ttsPlaybackState.loadingTurnId == turn.id) {
+                                onStopSpeaking()
+                            } else {
+                                onSpeakTurn(turn)
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -440,12 +526,28 @@ private fun StatScoreCard(
 }
 
 @Composable
-private fun SummaryTurnItem(turn: PoetryTurn) {
+private fun SummaryTurnItem(
+    turn: PoetryTurn,
+    isSpeaking: Boolean,
+    isLoadingAudio: Boolean,
+    onToggleSpeak: () -> Unit
+) {
     val isUser = turn.player == PlayerSide.USER
+    val poetText = buildString {
+        append("شاعر: ")
+        append(turn.poet.ifBlank { "سروده کاربر" })
+        if (turn.book.isNotBlank()) {
+            append(" • ")
+            append(turn.book)
+        }
+    }
     Card(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        border = BorderStroke(
+            width = if (isSpeaking) 2.dp else 1.dp,
+            color = if (isSpeaking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -461,7 +563,8 @@ private fun SummaryTurnItem(turn: PoetryTurn) {
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = if (isUser) Icons.Filled.Person else Icons.Filled.AutoAwesome,
@@ -470,15 +573,43 @@ private fun SummaryTurnItem(turn: PoetryTurn) {
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (isUser) "شما (${turn.poet})" else "هوش مصنوعی (${turn.poet})",
+                        text = if (isUser) "شما • $poetText" else "هوش مصنوعی • $poetText",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                     )
                 }
-                Text(
-                    text = "«${turn.startLetter}» ← «${turn.endLetter}»",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = onToggleSpeak,
+                        modifier = Modifier.testTag("summary_speak_${turn.id}")
+                    ) {
+                        when {
+                            isLoadingAudio -> CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            isSpeaking -> Icon(
+                                imageVector = Icons.Filled.Stop,
+                                contentDescription = stringResource(R.string.tts_stop_verse),
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            else -> Icon(
+                                imageVector = Icons.Filled.VolumeUp,
+                                contentDescription = stringResource(R.string.tts_listen_verse),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "«${turn.startLetter}» ← «${turn.endLetter}»",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
             Text(
                 text = turn.verse.replace("/", "\n"),

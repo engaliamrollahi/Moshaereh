@@ -8,6 +8,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,13 +31,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +50,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +71,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -72,11 +82,20 @@ import com.example.domain.PersianAlphabet
 import com.example.domain.PlayerSide
 import com.example.domain.PoetryTurn
 import com.example.domain.RetryAction
+import com.example.domain.TtsPlaybackState
+import com.example.domain.VoiceGender
 import com.example.ui.theme.LalezarDisplayFont
 
 @Composable
 fun DuelScreen(
     state: MoshaerehUiState,
+    ttsPlaybackState: TtsPlaybackState,
+    onSetVoiceGender: (VoiceGender) -> Unit,
+    onToggleAutoRead: () -> Unit,
+    onSpeakTurn: (PoetryTurn) -> Unit,
+    onPlayAllVerses: () -> Unit,
+    onStopSpeaking: () -> Unit,
+    onDismissTtsError: () -> Unit,
     onUserInputChange: (String) -> Unit,
     onSubmitVerse: () -> Unit,
     onRequestHint: () -> Unit,
@@ -155,15 +174,41 @@ fun DuelScreen(
             .imePadding(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Scoreboard & Required Letter Header
+        // Top Scoreboard, Poet Scope & TTS Controls Header
         DuelHeaderBar(
             requiredLetter = state.currentRequiredLetter,
+            selectedPoetName = state.selectedPoetName,
+            selectedBookTitle = state.selectedBookTitle,
             userScore = state.userScore,
             aiScore = state.aiScore,
             userVerseCount = state.userVerseCount,
             aiVerseCount = state.aiVerseCount,
+            voiceGender = state.voiceGender,
+            autoReadEnabled = state.autoReadEnabled,
+            isPlayingAll = ttsPlaybackState.isPlayingAll,
+            hasTurns = state.turns.isNotEmpty(),
+            onSetVoiceGender = onSetVoiceGender,
+            onToggleAutoRead = onToggleAutoRead,
+            onPlayAllToggle = {
+                if (ttsPlaybackState.isPlayingAll) onStopSpeaking() else onPlayAllVerses()
+            },
             onSurrenderClick = onPromptSurrender
         )
+
+        // TTS Error Banner (if any)
+        AnimatedVisibility(visible = ttsPlaybackState.error != null) {
+            ttsPlaybackState.error?.let { ttsErr ->
+                AiErrorBanner(
+                    message = ttsErr,
+                    canRetry = false,
+                    onRetry = {},
+                    onDismiss = onDismissTtsError,
+                    modifier = Modifier
+                        .widthIn(max = 600.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+        }
 
         // Poetry Timeline
         LazyColumn(
@@ -177,12 +222,27 @@ fun DuelScreen(
         ) {
             if (state.turns.isEmpty() && !isAiThinking) {
                 item {
-                    EmptyDuelCard(requiredLetter = state.currentRequiredLetter)
+                    EmptyDuelCard(
+                        requiredLetter = state.currentRequiredLetter,
+                        selectedPoetName = state.selectedPoetName,
+                        selectedBookTitle = state.selectedBookTitle
+                    )
                 }
             }
 
             items(state.turns, key = { it.id }) { turn ->
-                PoetryTurnCard(turn = turn)
+                PoetryTurnCard(
+                    turn = turn,
+                    isSpeaking = ttsPlaybackState.speakingTurnId == turn.id,
+                    isLoadingAudio = ttsPlaybackState.loadingTurnId == turn.id,
+                    onToggleSpeak = {
+                        if (ttsPlaybackState.speakingTurnId == turn.id || ttsPlaybackState.loadingTurnId == turn.id) {
+                            onStopSpeaking()
+                        } else {
+                            onSpeakTurn(turn)
+                        }
+                    }
+                )
             }
 
             if (isAiThinking) {
@@ -348,13 +408,23 @@ fun DuelScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DuelHeaderBar(
     requiredLetter: Char,
+    selectedPoetName: String?,
+    selectedBookTitle: String?,
     userScore: Int,
     aiScore: Int,
     userVerseCount: Int,
     aiVerseCount: Int,
+    voiceGender: VoiceGender,
+    autoReadEnabled: Boolean,
+    isPlayingAll: Boolean,
+    hasTurns: Boolean,
+    onSetVoiceGender: (VoiceGender) -> Unit,
+    onToggleAutoRead: () -> Unit,
+    onPlayAllToggle: () -> Unit,
     onSurrenderClick: () -> Unit
 ) {
     Surface(
@@ -378,7 +448,8 @@ private fun DuelHeaderBar(
                 // Current Required Letter Medallion
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
@@ -406,6 +477,20 @@ private fun DuelHeaderBar(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        if (!selectedPoetName.isNullOrBlank()) {
+                            val scopeLabel = if (selectedBookTitle.isNullOrBlank()) {
+                                selectedPoetName
+                            } else {
+                                "$selectedPoetName • $selectedBookTitle"
+                            }
+                            Text(
+                                text = scopeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
@@ -457,6 +542,95 @@ private fun DuelHeaderBar(
                     modifier = Modifier.weight(1f)
                 )
             }
+
+            Spacer(Modifier.height(6.dp))
+
+            // TTS Voice Controls Row
+            FlowRow(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = voiceGender == VoiceGender.FEMALE,
+                    onClick = { onSetVoiceGender(VoiceGender.FEMALE) },
+                    label = { Text(stringResource(R.string.tts_voice_female)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.RecordVoiceOver,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("duel_voice_female"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                )
+                FilterChip(
+                    selected = voiceGender == VoiceGender.MALE,
+                    onClick = { onSetVoiceGender(VoiceGender.MALE) },
+                    label = { Text(stringResource(R.string.tts_voice_male)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.RecordVoiceOver,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("duel_voice_male"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                )
+                FilterChip(
+                    selected = autoReadEnabled,
+                    onClick = onToggleAutoRead,
+                    label = { Text(stringResource(R.string.tts_auto_read)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.VolumeUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("duel_autoread_chip"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                )
+                OutlinedButton(
+                    onClick = onPlayAllToggle,
+                    enabled = hasTurns,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("duel_play_all_button"),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isPlayingAll) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                    )
+                ) {
+                    Icon(
+                        imageVector = if (isPlayingAll) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(if (isPlayingAll) R.string.tts_stop_all else R.string.tts_play_all),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
         }
     }
 }
@@ -502,7 +676,11 @@ private fun ScoreChip(
 }
 
 @Composable
-private fun EmptyDuelCard(requiredLetter: Char) {
+private fun EmptyDuelCard(
+    requiredLetter: Char,
+    selectedPoetName: String?,
+    selectedBookTitle: String?
+) {
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
@@ -535,28 +713,45 @@ private fun EmptyDuelCard(requiredLetter: Char) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary
             )
+            if (!selectedPoetName.isNullOrBlank()) {
+                val scopeDetail = if (selectedBookTitle.isNullOrBlank()) {
+                    "شاعر برگزیده پاسخ‌ها: $selectedPoetName"
+                } else {
+                    "محدوده گنجینه: $selectedPoetName • $selectedBookTitle"
+                }
+                Text(
+                    text = scopeDetail,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun PoetryTurnCard(turn: PoetryTurn) {
+private fun PoetryTurnCard(
+    turn: PoetryTurn,
+    isSpeaking: Boolean,
+    isLoadingAudio: Boolean,
+    onToggleSpeak: () -> Unit
+) {
     val isUser = turn.player == PlayerSide.USER
     val containerColor = if (isUser) {
         MaterialTheme.colorScheme.surface
     } else {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
     }
-    val borderColor = if (isUser) {
-        MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
-    } else {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+    val borderColor = when {
+        isSpeaking -> MaterialTheme.colorScheme.tertiary
+        isUser -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
     }
 
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(if (isSpeaking) 2.dp else 1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -572,11 +767,12 @@ private fun PoetryTurnCard(turn: PoetryTurn) {
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
                             .background(
                                 if (isUser) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
@@ -590,32 +786,92 @@ private fun PoetryTurnCard(turn: PoetryTurn) {
                             modifier = Modifier.size(16.dp)
                         )
                     }
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = if (isUser) "شما" else "هوش مصنوعی",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        if (turn.poet.isNotBlank()) {
-                            Text(
-                                text = turn.poet,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        // Poet & Book badge visible alongside every verse (both User and AI)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isUser) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                val poetCaption = buildString {
+                                    append("شاعر: ")
+                                    append(turn.poet.ifBlank { "سروده کاربر" })
+                                    if (turn.book.isNotBlank()) {
+                                        append(" • ")
+                                        append(turn.book)
+                                    }
+                                }
+                                Text(
+                                    text = poetCaption,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.secondaryContainer
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "+${turn.pointsEarned} امتیاز",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+                    // Single Verse TTS Listen/Stop Button (48.dp touch target)
+                    IconButton(
+                        onClick = onToggleSpeak,
+                        modifier = Modifier.testTag("speak_turn_${turn.id}")
+                    ) {
+                        when {
+                            isLoadingAudio -> CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
+                            isSpeaking -> Icon(
+                                imageVector = Icons.Filled.Stop,
+                                contentDescription = stringResource(R.string.tts_stop_verse),
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            else -> Icon(
+                                imageVector = Icons.Filled.VolumeUp,
+                                contentDescription = stringResource(R.string.tts_listen_verse),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = "+${turn.pointsEarned}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 
@@ -731,8 +987,9 @@ private fun HintBannerCard(
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(18.dp)
                     )
+                    val poetSuffix = if (hint.book.isNotBlank()) "${hint.poet} • ${hint.book}" else hint.poet
                     Text(
-                        text = "${stringResource(R.string.hint_card_title)} (${hint.poet})",
+                        text = "${stringResource(R.string.hint_card_title)} ($poetSuffix)",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )

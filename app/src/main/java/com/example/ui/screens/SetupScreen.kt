@@ -30,20 +30,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +84,13 @@ import com.example.domain.MoshaerehUiState
 import com.example.domain.PersianAlphabet
 import com.example.domain.SavedMatchesUiState
 import com.example.domain.StarterRole
+import com.example.domain.VoiceGender
+import com.example.ui.theme.GanjGold
+import com.example.ui.theme.GanjGoldLight
+import com.example.ui.theme.GanjInk
+import com.example.ui.theme.GanjMuted
+import com.example.ui.theme.GanjSurface
+import com.example.ui.theme.GanjVermilion
 import com.example.ui.theme.LalezarDisplayFont
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -84,7 +98,12 @@ import com.example.ui.theme.LalezarDisplayFont
 fun SetupScreen(
     state: MoshaerehUiState,
     userDisplayName: String,
+    poetsCount: Int,
     savedMatchesState: SavedMatchesUiState,
+    onOpenGanjPicker: () -> Unit,
+    onSelectAllPoets: () -> Unit,
+    onSetVoiceGender: (VoiceGender) -> Unit,
+    onToggleAutoRead: () -> Unit,
     onSelectLetterMode: (LetterSelectionMode) -> Unit,
     onSelectManualLetter: (Char) -> Unit,
     onRollRandomLetter: () -> Unit,
@@ -119,6 +138,15 @@ fun SetupScreen(
 
             // Hero Banner Card
             HeroBannerCard()
+
+            // Ganj Poet & Book Scope Section
+            PoetScopeCard(
+                selectedPoetName = state.selectedPoetName,
+                selectedBookTitle = state.selectedBookTitle,
+                poetsCount = poetsCount,
+                onOpenGanjPicker = onOpenGanjPicker,
+                onResetAllPoets = onSelectAllPoets
+            )
 
             // Letter Selection Mode Section
             Text(
@@ -306,6 +334,14 @@ fun SetupScreen(
                         .testTag("starter_ai_button")
                 )
             }
+
+            // TTS Voice Preference Section
+            TtsSetupCard(
+                voiceGender = state.voiceGender,
+                autoReadEnabled = state.autoReadEnabled,
+                onSetVoiceGender = onSetVoiceGender,
+                onToggleAutoRead = onToggleAutoRead
+            )
 
             // Cloud Match History Section
             CloudHistorySection(
@@ -768,3 +804,176 @@ private fun PersianLetterChip(
         }
     }
 }
+
+@Composable
+private fun PoetScopeCard(
+    selectedPoetName: String?,
+    selectedBookTitle: String?,
+    poetsCount: Int,
+    onOpenGanjPicker: () -> Unit,
+    onResetAllPoets: () -> Unit
+) {
+    val isAllPoets = selectedPoetName.isNullOrBlank()
+    val subtitleText = when {
+        isAllPoets -> stringResource(R.string.poet_scope_all)
+        selectedBookTitle.isNullOrBlank() -> "شاعر برگزیده: $selectedPoetName (همه آثار)"
+        else -> "$selectedPoetName • کتاب: $selectedBookTitle"
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.poet_scope_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = GanjSurface),
+            border = BorderStroke(1.5.dp, GanjGold),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.large)
+                .clickable(role = Role.Button, onClick = onOpenGanjPicker)
+                .testTag("open_ganj_picker_button")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(GanjVermilion.copy(alpha = 0.22f))
+                            .border(1.5.dp, GanjGold, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isAllPoets) Icons.Filled.AllInclusive else Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = null,
+                            tint = GanjGoldLight,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = subtitleText,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = GanjInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${stringResource(R.string.poet_scope_choose)} ($poetsCount شاعر در گنجینه)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GanjMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Filled.ChevronLeft,
+                    contentDescription = stringResource(R.string.poet_scope_choose),
+                    tint = GanjGoldLight
+                )
+            }
+        }
+
+        if (!isAllPoets) {
+            OutlinedButton(
+                onClick = onResetAllPoets,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("reset_all_poets_button"),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AllInclusive,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(text = stringResource(R.string.poet_scope_all))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TtsSetupCard(
+    voiceGender: VoiceGender,
+    autoReadEnabled: Boolean,
+    onSetVoiceGender: (VoiceGender) -> Unit,
+    onToggleAutoRead: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.VolumeUp,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = stringResource(R.string.tts_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+            FilterChip(
+                selected = autoReadEnabled,
+                onClick = onToggleAutoRead,
+                label = { Text(stringResource(R.string.tts_auto_read)) },
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("setup_autoread_chip"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer
+                )
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ModeChoiceCard(
+                title = stringResource(R.string.tts_voice_female),
+                icon = Icons.Filled.RecordVoiceOver,
+                selected = voiceGender == VoiceGender.FEMALE,
+                onClick = { onSetVoiceGender(VoiceGender.FEMALE) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("voice_female_button")
+            )
+            ModeChoiceCard(
+                title = stringResource(R.string.tts_voice_male),
+                icon = Icons.Filled.RecordVoiceOver,
+                selected = voiceGender == VoiceGender.MALE,
+                onClick = { onSetVoiceGender(VoiceGender.MALE) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("voice_male_button")
+            )
+        }
+    }
+}
+

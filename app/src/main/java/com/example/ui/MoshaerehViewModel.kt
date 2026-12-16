@@ -3,9 +3,12 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.PersianTtsManager
 import com.example.data.AiPoetryRepository
 import com.example.data.SavedMatch
 import com.example.data.SavedMatchRepository
+import com.example.data.ganj.GanjRepository
+import com.example.data.ganj.PoetWithBooks
 import com.example.domain.AiCallState
 import com.example.domain.CloudSaveStatus
 import com.example.domain.GamePhase
@@ -18,6 +21,8 @@ import com.example.domain.PoetryTurn
 import com.example.domain.RetryAction
 import com.example.domain.SavedMatchesUiState
 import com.example.domain.StarterRole
+import com.example.domain.TtsPlaybackState
+import com.example.domain.VoiceGender
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -41,11 +46,23 @@ private const val HINT_PENALTY = 3
 class MoshaerehViewModel(
     private val currentUserId: String,
     private val savedMatchRepository: SavedMatchRepository,
+    private val ganjRepository: GanjRepository,
+    private val ttsManager: PersianTtsManager,
     private val repository: AiPoetryRepository = AiPoetryRepository()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MoshaerehUiState())
     val uiState: StateFlow<MoshaerehUiState> = _uiState.asStateFlow()
+
+    val ttsPlaybackState: StateFlow<TtsPlaybackState> = ttsManager.playbackState
+
+    val poetsWithBooks: StateFlow<List<PoetWithBooks>> =
+        ganjRepository.allPoetsWithBooks
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
 
     val savedMatchesState: StateFlow<SavedMatchesUiState> =
         savedMatchRepository.observeMatches(currentUserId)
@@ -70,6 +87,18 @@ class MoshaerehViewModel(
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
                 initialValue = SavedMatchesUiState.Loading
             )
+
+    init {
+        viewModelScope.launch {
+            try {
+                ganjRepository.ensureSeeded()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed seeding Ganj database", e)
+            }
+        }
+    }
 
     fun selectLetterMode(mode: LetterSelectionMode) {
         _uiState.update { current ->
@@ -107,7 +136,63 @@ class MoshaerehViewModel(
         _uiState.update { it.copy(starterRole = starter) }
     }
 
+    fun selectAllPoets() {
+        _uiState.update {
+            it.copy(
+                selectedPoetId = null,
+                selectedPoetName = null,
+                selectedBookTitle = null
+            )
+        }
+    }
+
+    fun selectPoetScope(poetId: Int, poetName: String, bookTitle: String?) {
+        _uiState.update {
+            it.copy(
+                selectedPoetId = poetId,
+                selectedPoetName = poetName,
+                selectedBookTitle = bookTitle?.takeIf { title -> title.isNotBlank() }
+            )
+        }
+    }
+
+    fun setVoiceGender(gender: VoiceGender) {
+        if (_uiState.value.voiceGender != gender) {
+            ttsManager.stop()
+            _uiState.update { it.copy(voiceGender = gender) }
+        }
+    }
+
+    fun toggleAutoRead() {
+        _uiState.update { it.copy(autoReadEnabled = !it.autoReadEnabled) }
+    }
+
+    fun speakTurn(turn: PoetryTurn) {
+        ttsManager.speakVerse(
+            turnId = turn.id,
+            verse = turn.verse,
+            poet = turn.poet,
+            voiceGender = _uiState.value.voiceGender
+        )
+    }
+
+    fun playAllVerses() {
+        ttsManager.playAllVerses(
+            turns = _uiState.value.turns,
+            voiceGender = _uiState.value.voiceGender
+        )
+    }
+
+    fun stopSpeaking() {
+        ttsManager.stop()
+    }
+
+    fun dismissTtsError() {
+        ttsManager.clearError()
+    }
+
     fun startGame() {
+        ttsManager.stop()
         val startLetter = _uiState.value.selectedStartLetter
         val starter = _uiState.value.starterRole
         _uiState.update {
@@ -134,10 +219,15 @@ class MoshaerehViewModel(
     }
 
     private fun fetchAiOpeningVerse(startLetter: Char) {
+        val snapshot = _uiState.value
         viewModelScope.launch {
             _uiState.update { it.copy(aiCallState = AiCallState.Thinking) }
             try {
-                val result = repository.generateOpeningVerse(startLetter)
+                val result = repository.generateOpeningVerse(
+                    startLetter = startLetter,
+                    selectedPoetName = snapshot.selectedPoetName,
+                    selectedBookTitle = snapshot.selectedBookTitle
+                )
                 val endLetter = PersianAlphabet.lastLetter(result.verse) ?: startLetter
                 val actualStart = PersianAlphabet.firstLetter(result.verse) ?: startLetter
                 val aiTurn = PoetryTurn(
@@ -145,6 +235,7 @@ class MoshaerehViewModel(
                     player = PlayerSide.AI,
                     verse = result.verse,
                     poet = result.poet,
+                    book = result.book,
                     startLetter = actualStart,
                     endLetter = endLetter,
                     pointsEarned = POINTS_AI_TURN,
@@ -157,6 +248,9 @@ class MoshaerehViewModel(
                         aiScore = POINTS_AI_TURN,
                         aiCallState = AiCallState.Idle
                     )
+                }
+                if (_uiState.value.autoReadEnabled) {
+                    speakTurn(aiTurn)
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Opening verse timed out", e)
@@ -250,7 +344,9 @@ class MoshaerehViewModel(
                     userVerse = trimmed,
                     requiredStartLetter = required,
                     expectedAiStartLetter = endChar,
-                    previousVerses = previousVerses
+                    previousVerses = previousVerses,
+                    selectedPoetName = state.selectedPoetName,
+                    selectedBookTitle = state.selectedBookTitle
                 )
 
                 if (!aiResult.isValidVerse) {
@@ -274,6 +370,7 @@ class MoshaerehViewModel(
                     player = PlayerSide.USER,
                     verse = trimmed,
                     poet = aiResult.detectedPoet,
+                    book = aiResult.detectedBook,
                     startLetter = firstChar,
                     endLetter = endChar,
                     pointsEarned = earnedPoints,
@@ -303,6 +400,7 @@ class MoshaerehViewModel(
                     player = PlayerSide.AI,
                     verse = aiResult.aiVerse,
                     poet = aiResult.aiPoet,
+                    book = aiResult.aiBook,
                     startLetter = aiStart,
                     endLetter = aiEnd,
                     pointsEarned = POINTS_AI_TURN,
@@ -320,6 +418,9 @@ class MoshaerehViewModel(
                         activeHint = null,
                         aiCallState = AiCallState.Idle
                     )
+                }
+                if (_uiState.value.autoReadEnabled) {
+                    speakTurn(aiTurn)
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Submit verse timed out", e)
@@ -364,7 +465,9 @@ class MoshaerehViewModel(
             try {
                 val hint = repository.generateHint(
                     requiredLetter = requiredLetter,
-                    previousVerses = previousVerses
+                    previousVerses = previousVerses,
+                    selectedPoetName = state.selectedPoetName,
+                    selectedBookTitle = state.selectedBookTitle
                 )
                 _uiState.update { current ->
                     current.copy(
@@ -375,7 +478,8 @@ class MoshaerehViewModel(
                             letter = requiredLetter,
                             clue = hint.clue,
                             suggestedVerse = hint.suggestedVerse,
-                            poet = hint.poet
+                            poet = hint.poet,
+                            book = hint.book
                         )
                     )
                 }
@@ -446,6 +550,7 @@ class MoshaerehViewModel(
     }
 
     fun confirmSurrender() {
+        ttsManager.stop()
         _uiState.update {
             it.copy(
                 showSurrenderDialog = false,
@@ -499,6 +604,7 @@ class MoshaerehViewModel(
     }
 
     fun backToSetup() {
+        ttsManager.stop()
         _uiState.update {
             it.copy(
                 phase = GamePhase.SETUP,
@@ -511,5 +617,10 @@ class MoshaerehViewModel(
                 cloudSaveStatus = CloudSaveStatus.Idle
             )
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        ttsManager.release()
     }
 }

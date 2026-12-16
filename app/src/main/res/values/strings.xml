@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">مشاعره</string>
     <string name="app_subtitle">نبرد ادبی با هوش مصنوعی</string>
-    <string name="setup_hero_desc">بانگ شعر و سخن؛ حرف آغازین را برگزینید و با هوش مصنوعی هم‌نوا شوید.</string>
+    <string name="setup_hero_desc">بانگ شعر و سخن؛ حرف آغازین و شاعر دلخواه را برگزینید و با هوش مصنوعی هم‌نوا شوید.</string>
     <string name="letter_mode_title">نحوه انتخاب حرف آغازین</string>
     <string name="letter_mode_manual">انتخاب دستی</string>
     <string name="letter_mode_random">انتخاب تصادفی</string>
@@ -12,7 +12,27 @@
     <string name="starter_user">من شروع می‌کنم</string>
     <string name="starter_ai">هوش مصنوعی شروع کند</string>
     <string name="start_game_button">آغاز مشاعره</string>
-    <string name="version_label">نسخه ۱.۲</string>
+    <string name="version_label">نسخه ۱.۳</string>
+
+    <string name="poet_scope_title">قلمرو شاعر و کتاب (گنج سخنوران)</string>
+    <string name="poet_scope_all">همه شاعران (مشاعره آزاد)</string>
+    <string name="poet_scope_choose">انتخاب شاعر یا کتاب خاص</string>
+    <string name="ganj_title">گنج</string>
+    <string name="ganj_tribute">به پاس گنجور</string>
+    <string name="ganj_search_hint">جستجوی سخنور، کتاب یا قرن</string>
+    <string name="ganj_all_poets_banner">مشاعره آزاد با همه شاعران</string>
+    <string name="ganj_all_books_of_poet">همه کتاب‌ها و آثار این شاعر</string>
+    <string name="ganj_books_sheet_title">کتاب‌های</string>
+    <string name="ganj_no_results">سخنور یا کتابی با این عبارت یافت نشد.</string>
+
+    <string name="tts_title">خوانش صوتی ابیات</string>
+    <string name="tts_voice_female">صدای زن</string>
+    <string name="tts_voice_male">صدای مرد</string>
+    <string name="tts_auto_read">خوانش خودکار</string>
+    <string name="tts_play_all">شنیدن همه ابیات</string>
+    <string name="tts_stop_all">توقف خوانش</string>
+    <string name="tts_listen_verse">شنیدن بیت</string>
+    <string name="tts_stop_verse">توقف</string>
 
     <string name="auth_title">ورود به محفل مشاعره</string>
     <string name="auth_subtitle">برای ذخیره تاریخچه مشاعره‌ها و امتیازات خود در فضای ابری، با حساب گوگل وارد شوید.</string>
