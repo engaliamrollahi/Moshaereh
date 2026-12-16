@@ -12,7 +12,7 @@
     <string name="starter_user">من شروع می‌کنم</string>
     <string name="starter_ai">هوش مصنوعی شروع کند</string>
     <string name="start_game_button">آغاز مشاعره</string>
-    <string name="version_label">نسخه ۱.۳</string>
+    <string name="version_label">نسخه ۱.۴</string>
 
     <string name="poet_scope_title">قلمرو شاعر و کتاب (گنج سخنوران)</string>
     <string name="poet_scope_all">همه شاعران (مشاعره آزاد)</string>
@@ -38,11 +38,22 @@
     <string name="auth_subtitle">برای ذخیره تاریخچه مشاعره‌ها و امتیازات خود در فضای ابری، با حساب گوگل وارد شوید.</string>
     <string name="auth_google_button">ورود با حساب گوگل</string>
     <string name="auth_signing_in">در حال اتصال به حساب گوگل...</string>
+    <string name="auth_optional_button">ورود با گوگل (اختیاری)</string>
+    <string name="auth_guest_label">حالت مهمان (آفلاین و محلی)</string>
+    <string name="auth_back_to_app">بازگشت به بازی</string>
     <string name="sign_out_button">خروج</string>
 
+    <string name="mode_online_ai">هوش مصنوعی آنلاین</string>
+    <string name="mode_offline_ganj">حالت آفلاین (گنجینه داخلی)</string>
+    <string name="spell_corrected_badge">اصلاح خودکار املایی از گنجینه</string>
+
+    <string name="update_downloaded_banner">به‌روزرسانی کم‌حجم نسخه جدید آماده نصب است.</string>
+    <string name="update_install_now">نصب و راه‌اندازی مجدد</string>
+    <string name="update_check_button">بررسی به‌روزرسانی</string>
+
     <string name="history_title">تاریخچه مشاعره‌های شما</string>
-    <string name="history_empty">هنوز مشاعره‌ای در حساب شما ثبت نشده است. نخستین دور را آغاز کنید!</string>
-    <string name="history_loading">در حال بارگذاری تاریخچه ابری...</string>
+    <string name="history_empty">هنوز مشاعره‌ای ثبت نشده است. نخستین دور را آغاز کنید!</string>
+    <string name="history_loading">در حال بارگذاری تاریخچه...</string>
     <string name="history_delete_desc">حذف از تاریخچه</string>
 
     <string name="duel_title">صحنه مشاعره</string>

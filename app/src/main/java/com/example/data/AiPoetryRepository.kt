@@ -49,6 +49,7 @@ data class OpeningVerseResult(
 data class UserSubmitAiResult(
     val isValidVerse: Boolean,
     val validationMessage: String,
+    val correctedUserVerse: String,
     val detectedPoet: String,
     val detectedBook: String,
     val isFullCouplet: Boolean,
@@ -102,6 +103,9 @@ class AiPoetryRepository {
             ),
             "validationMessage" to Schema.string(
                 description = "پیام کوتاه فارسی در صورت نامعتبر بودن شعر کاربر؛ در صورت معتبر بودن خالی باشد"
+            ),
+            "correctedUserVerse" to Schema.string(
+                description = "اگر بیت کاربر اشتباه املایی داشته و از شعر معروفی است، شکل صحیح املایی همان بیت را برگردان؛ در غیر این صورت متن دقیق خود کاربر را برگردان"
             ),
             "detectedPoet" to Schema.string(
                 description = "نام دقیق شاعر بیت کاربر (مثل حافظ، سعدی، مولانا...) یا اگر سروده تازه کاربر است «سروده کاربر»"
@@ -312,16 +316,18 @@ class AiPoetryRepository {
 
             وظیفه شما:
             ۱. بررسی کنید آیا ورودی کاربر یک مصراع یا بیت فارسی معنادار است یا خیر (اگر صرفاً حروف بی‌معنی، عدد یا جمله غیرشعری تصادفی است، isValidVerse را false بگذارید و validationMessage محترمانه بدهید؛ اما نسبت به شعرهای کوتاه یا سروده‌های ادبی کاربر سخت‌گیری بیش از حد نکنید و همچنین برای انتخاب شعر کاربر به کاربر آزادی بدهید حتی اگر از شاعر دیگری باشد).
-            ۲. در فیلد detectedPoet حتماً نام شاعر بیت کاربر (مثل حافظ، سعدی، مولانا، فردوسی، شهریار...) و در detectedBook نام کتاب آن را بنویسید؛ اگر بیت شناخته شده نیست، «سروده کاربر» بگذارید.
-            ۳. اگر معتبر است، در فیلد aiVerse یک بیت زیبا و اصیل فارسی بنویسید که با رعایت قید گنجینه، اولین حرف اولین کلمه آن دقیقاً «$expectedAiStartLetter» ($expectedAiLetterName) باشد و در ابیات قبلی نیامده باشد.
+            ۲. اگر در بیت کاربر غلط املایی وجود دارد (مثل کلمه اشتباه در شعر معروف)، شکل صحیح املایی آن بیت را در correctedUserVerse بنویسید؛ در غیر این صورت همان متن کاربر را برگردانید.
+            ۳. در فیلد detectedPoet حتماً نام شاعر بیت کاربر (مثل حافظ، سعدی، مولانا، فردوسی، شهریار...) و در detectedBook نام کتاب آن را بنویسید؛ اگر بیت شناخته شده نیست، «سروده کاربر» بگذارید.
+            ۴. اگر معتبر است، در فیلد aiVerse یک بیت زیبا و اصیل فارسی بنویسید که با رعایت قید گنجینه، اولین حرف اولین کلمه آن دقیقاً «$expectedAiStartLetter» ($expectedAiLetterName) باشد و در ابیات قبلی نیامده باشد.
         """.trimIndent()
 
         var json = streamJson(primaryReplyModel, fallbackReplyModel, basePrompt)
         var isValid = json.optBoolean("isValidVerse", true)
         val validationMsg = json.optString("validationMessage").trim()
+        val correctedUserVerse = json.optString("correctedUserVerse").ifBlank { userVerse }.trim()
         val detectedPoet = json.optString("detectedPoet").ifBlank { "سروده کاربر" }.trim()
         val detectedBook = json.optString("detectedBook").trim()
-        val isFullCouplet = json.optBoolean("isFullCouplet", userVerse.contains("/") || userVerse.contains("\n"))
+        val isFullCouplet = json.optBoolean("isFullCouplet", correctedUserVerse.contains("/") || correctedUserVerse.contains("\n"))
         var aiVerse = json.optString("aiVerse").trim()
         var aiPoet = json.optString("aiPoet").ifBlank { selectedPoetName ?: "ادبیات فارسی" }.trim()
         var aiBook = json.optString("aiBook").ifBlank { selectedBookTitle.orEmpty() }.trim()
@@ -329,7 +335,7 @@ class AiPoetryRepository {
         if (isValid && (aiVerse.isBlank() || PersianAlphabet.firstLetter(aiVerse) != expectedAiStartLetter)) {
             val retryPrompt = """
                 $scopeRule
-                ورودی کاربر معتبر است: «$userVerse».
+                ورودی کاربر معتبر است: «$correctedUserVerse».
                 بیت پاسخ قبلی شما با حرف «$expectedAiStartLetter» شروع نمی‌شد.
                 لطفاً فقط یک بیت اصیل و غیرتکراری بنویسید که اولین حرف اولین کلمه آن دقیقاً «$expectedAiStartLetter» ($expectedAiLetterName) باشد.
                 ابیات تکراری مجاز نیستند:
@@ -345,6 +351,7 @@ class AiPoetryRepository {
         return UserSubmitAiResult(
             isValidVerse = isValid,
             validationMessage = validationMsg,
+            correctedUserVerse = correctedUserVerse,
             detectedPoet = detectedPoet,
             detectedBook = detectedBook,
             isFullCouplet = isFullCouplet,

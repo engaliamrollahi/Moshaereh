@@ -34,7 +34,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Person
@@ -52,6 +55,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -179,6 +183,7 @@ fun DuelScreen(
             requiredLetter = state.currentRequiredLetter,
             selectedPoetName = state.selectedPoetName,
             selectedBookTitle = state.selectedBookTitle,
+            isOnlineMode = state.isOnlineMode,
             userScore = state.userScore,
             aiScore = state.aiScore,
             userVerseCount = state.userVerseCount,
@@ -414,6 +419,7 @@ private fun DuelHeaderBar(
     requiredLetter: Char,
     selectedPoetName: String?,
     selectedBookTitle: String?,
+    isOnlineMode: Boolean,
     userScore: Int,
     aiScore: Int,
     userVerseCount: Int,
@@ -467,11 +473,44 @@ private fun DuelHeaderBar(
                         )
                     }
                     Column {
-                        Text(
-                            text = stringResource(R.string.required_letter_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.required_letter_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isOnlineMode) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isOnlineMode) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            if (isOnlineMode) R.string.mode_online_ai else R.string.mode_offline_ganj
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = PersianAlphabet.displayName(requiredLetter),
                             style = MaterialTheme.typography.titleMedium,
@@ -875,26 +914,70 @@ private fun PoetryTurnCard(
                 }
             }
 
-            // Formatted verse lines (split on '/' or newline for neat couplet display)
-            val lines = turn.verse
-                .split("/", "\n")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
+            // Auto spell-correction badge when a misspelled user verse was fixed from Ganjoor DB
+            if (turn.wasAutoCorrected) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoFixHigh,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.spell_corrected_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+
+            // Formatted hemistichs with clear visual breathing room between مصراع اول و مصراع دوم
+            val lines = splitHemistichs(turn.verse)
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                lines.forEach { line ->
+                lines.forEachIndexed { index, line ->
+                    if (index > 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            )
+                            Text(
+                                text = "✦",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            )
+                        }
+                    }
                     Text(
                         text = line,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontSize = 17.sp,
-                            lineHeight = 30.sp
+                            lineHeight = 32.sp
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
@@ -1088,3 +1171,12 @@ private fun AiErrorBanner(
         }
     }
 }
+
+internal fun splitHemistichs(verse: String): List<String> {
+    return verse
+        .split(Regex("(?:\\s*[/|\\n*]\\s*|\\t+|\\s{2,})"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .ifEmpty { listOf(verse.trim()) }
+}
+

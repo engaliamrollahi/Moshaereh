@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,6 +34,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -196,8 +198,12 @@ fun signOut(
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
+    onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    if (onDismiss != null) {
+        BackHandler { onDismiss() }
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -405,6 +411,18 @@ fun AuthScreen(
                                 text = stringResource(R.string.auth_google_button),
                                 style = MaterialTheme.typography.titleMedium
                             )
+                        }
+                    }
+
+                    if (onDismiss != null) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("auth_dismiss_button")
+                        ) {
+                            Text(text = stringResource(R.string.auth_back_to_app))
                         }
                     }
                 }

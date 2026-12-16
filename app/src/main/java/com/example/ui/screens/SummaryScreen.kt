@@ -611,11 +611,16 @@ private fun SummaryTurnItem(
                     )
                 }
             }
-            Text(
-                text = turn.verse.replace("/", "\n"),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            val hemistichs = splitHemistichs(turn.verse)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                hemistichs.forEach { line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 26.sp),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
         }
     }
 }

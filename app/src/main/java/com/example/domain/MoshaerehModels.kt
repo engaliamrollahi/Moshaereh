@@ -37,7 +37,9 @@ data class PoetryTurn(
     val startLetter: Char,
     val endLetter: Char,
     val pointsEarned: Int,
-    val isFullCouplet: Boolean
+    val isFullCouplet: Boolean,
+    val wasAutoCorrected: Boolean = false,
+    val originalInput: String = ""
 )
 
 data class HintSuggestion(
@@ -90,7 +92,8 @@ data class MoshaerehUiState(
     val selectedPoetName: String? = null,
     val selectedBookTitle: String? = null,
     val voiceGender: VoiceGender = VoiceGender.FEMALE,
-    val autoReadEnabled: Boolean = false,
+    val autoReadEnabled: Boolean = true,
+    val isOnlineMode: Boolean = true,
     val currentRequiredLetter: Char = 'ا',
     val turns: List<PoetryTurn> = emptyList(),
     val userInput: String = "",

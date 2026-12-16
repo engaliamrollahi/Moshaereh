@@ -64,6 +64,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -73,6 +75,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.SubcomposeAsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.ganj.PoetWithBooks
 import com.example.ui.theme.GanjBackground
@@ -462,6 +467,8 @@ private fun FeaturedPoetMedallion(
     ) {
         PoetPortraitMedallion(
             poetId = item.poet.id,
+            poetName = item.poet.name,
+            imageUrl = item.poet.imageUrl,
             isFeatured = true,
             isSelected = isSelected,
             size = 82.dp
@@ -543,6 +550,8 @@ private fun PoetGridMedallionCard(
     ) {
         PoetPortraitMedallion(
             poetId = item.poet.id,
+            poetName = item.poet.name,
+            imageUrl = item.poet.imageUrl,
             isFeatured = item.poet.isFeatured,
             isSelected = isSelected,
             size = 84.dp
@@ -568,9 +577,67 @@ private fun PoetGridMedallionCard(
 @Composable
 private fun PoetPortraitMedallion(
     poetId: Int,
+    poetName: String,
+    imageUrl: String,
     isFeatured: Boolean,
     isSelected: Boolean,
     size: Dp
+) {
+    val ringColor = if (isSelected) GanjGoldLight else GanjGold
+    val context = LocalContext.current
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .border(width = if (isSelected) 2.5.dp else 2.dp, color = ringColor, shape = CircleShape)
+            .padding(3.dp)
+            .clip(CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (imageUrl.isNotBlank()) {
+            SubcomposeAsyncImage(
+                model = remember(imageUrl) {
+                    ImageRequest.Builder(context)
+                        .data(imageUrl)
+                        .crossfade(true)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                },
+                contentDescription = poetName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                loading = {
+                    PoetSilhouetteArtwork(
+                        poetId = poetId,
+                        isFeatured = isFeatured,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                },
+                error = {
+                    PoetSilhouetteArtwork(
+                        poetId = poetId,
+                        isFeatured = isFeatured,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            )
+        } else {
+            PoetSilhouetteArtwork(
+                poetId = poetId,
+                isFeatured = isFeatured,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun PoetSilhouetteArtwork(
+    poetId: Int,
+    isFeatured: Boolean,
+    modifier: Modifier = Modifier
 ) {
     // Rich warm miniature tones for featured masters, classic parchment/silhouette contrast for all others
     val paletteIndex = poetId % 4
@@ -585,103 +652,75 @@ private fun PoetPortraitMedallion(
         Brush.radialGradient(listOf(Color(0xFFF3EFE8), Color(0xFFBDB6AC)))
     }
 
-    val ringColor = if (isSelected) GanjGoldLight else GanjGold
-
-    Canvas(modifier = Modifier.size(size)) {
+    Canvas(modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val radius = minOf(w, h) / 2f
         val center = Offset(w / 2f, h / 2f)
 
-        // Outer gold border
         drawCircle(
-            color = ringColor,
+            brush = bgBrush,
             radius = radius,
             center = center
         )
-        // Dark separator ring
-        drawCircle(
-            color = GanjBackground,
-            radius = radius * 0.94f,
-            center = center
-        )
-        // Inner portrait background
-        drawCircle(
-            brush = bgBrush,
-            radius = radius * 0.89f,
-            center = center
-        )
 
-        // Draw stylized classic Persian turbaned silhouette centered inside
         val silhouetteColor = if (isFeatured) Color(0xFF241B15) else Color(0xFF0E0D0C)
         val robeHighlight = if (isFeatured) Color(0xFF473324) else Color(0xFF2C2926)
 
-        // Shoulders / Cloak (Qaba)
         val robePath = Path().apply {
-            moveTo(center.x - radius * 0.60f, center.y + radius * 0.78f)
+            moveTo(center.x - radius * 0.65f, center.y + radius * 0.85f)
             cubicTo(
-                center.x - radius * 0.56f, center.y + radius * 0.34f,
-                center.x - radius * 0.25f, center.y + radius * 0.22f,
-                center.x, center.y + radius * 0.22f
+                center.x - radius * 0.60f, center.y + radius * 0.36f,
+                center.x - radius * 0.28f, center.y + radius * 0.24f,
+                center.x, center.y + radius * 0.24f
             )
             cubicTo(
-                center.x + radius * 0.25f, center.y + radius * 0.22f,
-                center.x + radius * 0.56f, center.y + radius * 0.34f,
-                center.x + radius * 0.60f, center.y + radius * 0.78f
+                center.x + radius * 0.28f, center.y + radius * 0.24f,
+                center.x + radius * 0.60f, center.y + radius * 0.36f,
+                center.x + radius * 0.65f, center.y + radius * 0.85f
             )
             close()
         }
         drawPath(path = robePath, color = silhouetteColor)
 
-        // Collar embroidery detail
         drawArc(
             color = robeHighlight,
             startAngle = 15f,
             sweepAngle = 150f,
             useCenter = false,
-            topLeft = Offset(center.x - radius * 0.20f, center.y + radius * 0.16f),
-            size = Size(radius * 0.40f, radius * 0.24f),
-            style = Stroke(width = radius * 0.04f)
+            topLeft = Offset(center.x - radius * 0.22f, center.y + radius * 0.18f),
+            size = Size(radius * 0.44f, radius * 0.26f),
+            style = Stroke(width = radius * 0.045f)
         )
 
-        // Face / Beard silhouette
         drawOval(
             color = silhouetteColor,
-            topLeft = Offset(center.x - radius * 0.24f, center.y - radius * 0.24f),
-            size = Size(radius * 0.48f, radius * 0.52f)
+            topLeft = Offset(center.x - radius * 0.26f, center.y - radius * 0.26f),
+            size = Size(radius * 0.52f, radius * 0.56f)
         )
 
-        // Traditional Persian Dastar (Turban) folds
         drawOval(
             color = silhouetteColor,
-            topLeft = Offset(center.x - radius * 0.38f, center.y - radius * 0.54f),
-            size = Size(radius * 0.76f, radius * 0.46f)
+            topLeft = Offset(center.x - radius * 0.40f, center.y - radius * 0.58f),
+            size = Size(radius * 0.80f, radius * 0.50f)
         )
         drawArc(
             color = robeHighlight,
             startAngle = 195f,
             sweepAngle = 150f,
             useCenter = false,
-            topLeft = Offset(center.x - radius * 0.33f, center.y - radius * 0.46f),
-            size = Size(radius * 0.66f, radius * 0.30f),
-            style = Stroke(width = radius * 0.04f)
+            topLeft = Offset(center.x - radius * 0.35f, center.y - radius * 0.50f),
+            size = Size(radius * 0.70f, radius * 0.32f),
+            style = Stroke(width = radius * 0.045f)
         )
         drawArc(
             color = robeHighlight,
             startAngle = 205f,
             sweepAngle = 130f,
             useCenter = false,
-            topLeft = Offset(center.x - radius * 0.27f, center.y - radius * 0.38f),
-            size = Size(radius * 0.54f, radius * 0.22f),
-            style = Stroke(width = radius * 0.03f)
-        )
-
-        // Crisp inner clip ring so portrait stays neatly inside circle
-        drawCircle(
-            color = GanjBackground,
-            radius = radius * 0.90f,
-            center = center,
-            style = Stroke(width = radius * 0.04f)
+            topLeft = Offset(center.x - radius * 0.29f, center.y - radius * 0.42f),
+            size = Size(radius * 0.58f, radius * 0.24f),
+            style = Stroke(width = radius * 0.035f)
         )
     }
 }
@@ -709,6 +748,8 @@ private fun PoetBooksBottomSheetContent(
         ) {
             PoetPortraitMedallion(
                 poetId = poet.id,
+                poetName = poet.name,
+                imageUrl = poet.imageUrl,
                 isFeatured = poet.isFeatured,
                 isSelected = isThisPoetSelected,
                 size = 64.dp

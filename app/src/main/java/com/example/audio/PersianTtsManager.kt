@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import com.example.data.NetworkConnectivityHelper
 import com.example.domain.PoetryTurn
 import com.example.domain.TtsPlaybackState
 import com.example.domain.VoiceGender
@@ -46,13 +47,14 @@ import kotlin.coroutines.resume
 private const val TAG = "PersianTtsManager"
 private const val FEMALE_VOICE_NAME = "Kore"
 private const val MALE_VOICE_NAME = "Charon"
-private const val TTS_SYNTHESIS_TIMEOUT_MS = 22_000L
+private const val TTS_SYNTHESIS_TIMEOUT_MS = 14_000L
 private const val DEFAULT_SAMPLE_RATE = 24_000
-private const val MAX_CACHED_CLIPS = 40
+private const val MAX_CACHED_CLIPS = 50
 
+// Fastest lite TTS model tried first to keep cloud latency minimal
 private val GEMINI_TTS_MODELS = listOf(
-    "gemini-3.8-flash-tts",
     "gemini-3.8-flash-lite-tts",
+    "gemini-3.8-flash-tts",
     "gemini-3.1-flash-tts-preview"
 )
 
@@ -61,7 +63,10 @@ private data class CachedAudioClip(
     val mimeType: String
 )
 
-class PersianTtsManager(context: Context) {
+class PersianTtsManager(
+    context: Context,
+    private val connectivityHelper: NetworkConnectivityHelper = NetworkConnectivityHelper(context)
+) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -80,11 +85,18 @@ class PersianTtsManager(context: Context) {
     @Volatile private var activeMediaPlayer: MediaPlayer? = null
     private var localTts: TextToSpeech? = null
     private var localTtsReady: Boolean = false
+    private var localPersianSupported: Boolean = false
+
+    init {
+        // Pre-warm on-device TextToSpeech immediately so first verse speaks with minimal latency
+        scope.launch {
+            ensureLocalTtsInitialized()
+        }
+    }
 
     fun speakVerse(
         turnId: Int,
         verse: String,
-        poet: String,
         voiceGender: VoiceGender
     ) {
         val current = _playbackState.value
@@ -105,7 +117,6 @@ class PersianTtsManager(context: Context) {
                 playSingleVerseSuspending(
                     turnId = turnId,
                     verse = verse,
-                    poet = poet,
                     voiceGender = voiceGender,
                     keepPlayingAllFlag = false
                 )
@@ -145,7 +156,6 @@ class PersianTtsManager(context: Context) {
                     playSingleVerseSuspending(
                         turnId = turn.id,
                         verse = turn.verse,
-                        poet = turn.poet,
                         voiceGender = voiceGender,
                         keepPlayingAllFlag = true
                     )
@@ -158,6 +168,20 @@ class PersianTtsManager(context: Context) {
                 _playbackState.update {
                     TtsPlaybackState(error = e.localizedMessage ?: "خطا در خوانش ابیات.")
                 }
+            }
+        }
+    }
+
+    fun prefetchVerse(verse: String, voiceGender: VoiceGender) {
+        val cleanVerse = sanitizeVerseText(verse)
+        if (cleanVerse.isBlank() || localPersianSupported || !connectivityHelper.isOnline()) return
+        val cacheKey = "${voiceGender.name}:$cleanVerse"
+        if (synchronized(audioCache) { audioCache.containsKey(cacheKey) }) return
+
+        scope.launch {
+            val clip = synthesizeWithGeminiTts(cleanVerse, voiceGender)
+            if (clip != null) {
+                synchronized(audioCache) { audioCache[cacheKey] = clip }
             }
         }
     }
@@ -209,24 +233,62 @@ class PersianTtsManager(context: Context) {
         }
     }
 
+    private fun sanitizeVerseText(verse: String): String {
+        return verse
+            .replace("/", "، ")
+            .replace("\n", "، ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
     private suspend fun playSingleVerseSuspending(
         turnId: Int,
         verse: String,
-        poet: String,
         voiceGender: VoiceGender,
         keepPlayingAllFlag: Boolean
     ) {
-        val cleanVerse = verse.replace("/", "، ").replace("\n", "، ").trim()
+        val cleanVerse = sanitizeVerseText(verse)
         if (cleanVerse.isBlank()) return
 
+        ensureLocalTtsInitialized()
         val cacheKey = "${voiceGender.name}:$cleanVerse"
-        val cachedClip = synchronized(audioCache) { audioCache[cacheKey] }
-            ?: synthesizeWithGeminiTts(cleanVerse, voiceGender)?.also { clip ->
-                synchronized(audioCache) {
-                    audioCache[cacheKey] = clip
-                }
-            }
 
+        // 1. Instant cached clip if already synthesized
+        val cachedClip = synchronized(audioCache) { audioCache[cacheKey] }
+        if (cachedClip != null) {
+            markSpeaking(turnId, keepPlayingAllFlag)
+            playClip(cachedClip)
+            return
+        }
+
+        // 2. Instant offline on-device Persian TTS (0ms network delay, speaks only pure verse!)
+        if (localTtsReady && localPersianSupported) {
+            markSpeaking(turnId, keepPlayingAllFlag)
+            speakWithAndroidTts(cleanVerse, voiceGender)
+            return
+        }
+
+        // 3. Fast cloud Gemini TTS when online (sending ONLY the pure verse text, ZERO instructions)
+        if (connectivityHelper.isOnline()) {
+            val synthesized = synthesizeWithGeminiTts(cleanVerse, voiceGender)
+            if (synthesized != null) {
+                synchronized(audioCache) { audioCache[cacheKey] = synthesized }
+                markSpeaking(turnId, keepPlayingAllFlag)
+                playClip(synthesized)
+                return
+            }
+        }
+
+        // 4. Final fallback to Android local TTS if available
+        if (localTtsReady) {
+            markSpeaking(turnId, keepPlayingAllFlag)
+            speakWithAndroidTts(cleanVerse, voiceGender)
+        } else {
+            throw IllegalStateException("موتور خوانش صوتی فارسی در این دستگاه در دسترس نیست.")
+        }
+    }
+
+    private fun markSpeaking(turnId: Int, keepPlayingAllFlag: Boolean) {
         _playbackState.update {
             TtsPlaybackState(
                 speakingTurnId = turnId,
@@ -235,29 +297,17 @@ class PersianTtsManager(context: Context) {
                 error = null
             )
         }
-
-        if (cachedClip != null) {
-            playClip(cachedClip)
-        } else {
-            val spokenText = if (poet.isNotBlank() && poet != "شعر فارسی") {
-                cleanVerse
-            } else {
-                cleanVerse
-            }
-            speakWithAndroidTts(spokenText, voiceGender)
-        }
     }
 
     @OptIn(PublicPreviewAPI::class)
     private suspend fun synthesizeWithGeminiTts(
-        text: String,
+        pureVerseText: String,
         voiceGender: VoiceGender
     ): CachedAudioClip? {
         val voiceName = when (voiceGender) {
             VoiceGender.FEMALE -> FEMALE_VOICE_NAME
             VoiceGender.MALE -> MALE_VOICE_NAME
         }
-        val prompt = "این بیت شعر فارسی را با لحن ادبی، شمرده، موزون و طبیعی بخوان (فقط متن شعر را بخوان و توضیح اضافی نده):\n$text"
 
         for (modelName in GEMINI_TTS_MODELS) {
             try {
@@ -268,8 +318,9 @@ class PersianTtsManager(context: Context) {
                         speechConfig = SpeechConfig(voice = Voice(voiceName))
                     }
                 )
+                // Send strictly the poem text without any spoken instructions
                 val response = withTimeout(TTS_SYNTHESIS_TIMEOUT_MS) {
-                    model.generateContent(prompt)
+                    model.generateContent(pureVerseText)
                 }
                 val audioPart = response.inlineDataParts.firstOrNull { part ->
                     part.mimeType.startsWith("audio/", ignoreCase = true) && part.inlineData.isNotEmpty()
@@ -283,7 +334,7 @@ class PersianTtsManager(context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Gemini TTS model $modelName failed; trying next fallback", e)
+                Log.w(TAG, "Gemini TTS model $modelName failed; trying fallback", e)
             }
         }
         return null
@@ -365,8 +416,7 @@ class PersianTtsManager(context: Context) {
                 if (written <= 0) break
                 offset += written
             }
-            // Wait gently for trailing frames to drain
-            val estimatedRemainingMs = ((minBuffer.toLong() * 1000L) / (sampleRate * channels * 2L)).coerceIn(80L, 450L)
+            val estimatedRemainingMs = ((minBuffer.toLong() * 1000L) / (sampleRate * channels * 2L)).coerceIn(80L, 400L)
             kotlinx.coroutines.delay(estimatedRemainingMs)
         } finally {
             try {
@@ -428,18 +478,9 @@ class PersianTtsManager(context: Context) {
         }
     }
 
-    private suspend fun speakWithAndroidTts(text: String, voiceGender: VoiceGender) {
-        val ready = ensureLocalTtsInitialized()
-        if (!ready) {
-            throw IllegalStateException("سرویس خوانش صوتی در دسترس نیست. لطفاً اتصال اینترنت یا موتور گفتار فارسی گوشی را بررسی کنید.")
-        }
+    private suspend fun speakWithAndroidTts(pureVerseText: String, voiceGender: VoiceGender) {
         val tts = localTts ?: return
-        val pitch = when (voiceGender) {
-            VoiceGender.FEMALE -> 1.20f
-            VoiceGender.MALE -> 0.78f
-        }
-        tts.setPitch(pitch)
-        tts.setSpeechRate(0.92f)
+        applyAndroidVoicePreference(tts, voiceGender)
 
         val utteranceId = UUID.randomUUID().toString()
         suspendCancellableCoroutine<Unit> { cont ->
@@ -459,7 +500,7 @@ class PersianTtsManager(context: Context) {
                 }
             })
             val params = Bundle()
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+            tts.speak(pureVerseText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
             cont.invokeOnCancellation {
                 try {
                     tts.stop()
@@ -469,6 +510,34 @@ class PersianTtsManager(context: Context) {
         }
     }
 
+    private fun applyAndroidVoicePreference(tts: TextToSpeech, voiceGender: VoiceGender) {
+        try {
+            val faVoices = tts.voices
+                ?.filter { it.locale?.language?.equals("fa", ignoreCase = true) == true && !it.isNetworkConnectionRequired }
+                .orEmpty()
+            if (faVoices.isNotEmpty()) {
+                val preferred = when (voiceGender) {
+                    VoiceGender.FEMALE -> faVoices.firstOrNull {
+                        val n = it.name.lowercase(Locale.ROOT)
+                        "female" in n || "woman" in n || "f0" in n || "fab" in n || "irf" in n
+                    } ?: faVoices.first()
+                    VoiceGender.MALE -> faVoices.firstOrNull {
+                        val n = it.name.lowercase(Locale.ROOT)
+                        "male" in n && "female" !in n || "man" in n || "m0" in n || "irm" in n
+                    } ?: faVoices.last()
+                }
+                tts.voice = preferred
+            }
+        } catch (_: Exception) {
+        }
+        val pitch = when (voiceGender) {
+            VoiceGender.FEMALE -> 1.18f
+            VoiceGender.MALE -> 0.78f
+        }
+        tts.setPitch(pitch)
+        tts.setSpeechRate(0.95f)
+    }
+
     private suspend fun ensureLocalTtsInitialized(): Boolean {
         if (localTts != null && localTtsReady) return true
         return suspendCancellableCoroutine { cont ->
@@ -476,15 +545,17 @@ class PersianTtsManager(context: Context) {
             engine = TextToSpeech(appContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     val faLocale = Locale.forLanguageTag("fa-IR")
-                    val res = engine?.setLanguage(faLocale)
-                    localTtsReady = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
-                    if (!localTtsReady) {
+                    val res = engine?.setLanguage(faLocale) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                    localPersianSupported = res >= TextToSpeech.LANG_AVAILABLE
+                    if (!localPersianSupported) {
                         engine?.language = Locale.getDefault()
-                        localTtsReady = true
                     }
+                    localTtsReady = true
                     localTts = engine
                     if (cont.isActive) cont.resume(true)
                 } else {
+                    localTtsReady = false
+                    localPersianSupported = false
                     if (cont.isActive) cont.resume(false)
                 }
             }
@@ -499,6 +570,7 @@ class PersianTtsManager(context: Context) {
         } finally {
             localTts = null
             localTtsReady = false
+            localPersianSupported = false
         }
         scope.cancel()
     }

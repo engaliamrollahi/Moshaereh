@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountCircle
@@ -43,7 +44,10 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -92,14 +96,17 @@ import com.example.ui.theme.GanjMuted
 import com.example.ui.theme.GanjSurface
 import com.example.ui.theme.GanjVermilion
 import com.example.ui.theme.LalezarDisplayFont
+import com.example.update.PlayUpdateUiState
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SetupScreen(
     state: MoshaerehUiState,
+    isSignedIn: Boolean,
     userDisplayName: String,
     poetsCount: Int,
     savedMatchesState: SavedMatchesUiState,
+    playUpdateState: PlayUpdateUiState,
     onOpenGanjPicker: () -> Unit,
     onSelectAllPoets: () -> Unit,
     onSetVoiceGender: (VoiceGender) -> Unit,
@@ -110,7 +117,10 @@ fun SetupScreen(
     onSelectStarter: (StarterRole) -> Unit,
     onStartGame: () -> Unit,
     onDeleteMatch: (String) -> Unit,
+    onOpenSignIn: () -> Unit,
     onSignOut: () -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onCompleteUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -130,14 +140,23 @@ fun SetupScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Signed-in User Bar
+            // Account & Lightweight Update Header Bar
             AccountHeaderBar(
+                isSignedIn = isSignedIn,
                 displayName = userDisplayName,
-                onSignOut = onSignOut
+                playUpdateState = playUpdateState,
+                onOpenSignIn = onOpenSignIn,
+                onSignOut = onSignOut,
+                onCheckForUpdate = onCheckForUpdate
             )
 
+            // Play Flexible In-App Update Ready Banner
+            if (playUpdateState == PlayUpdateUiState.DOWNLOADED) {
+                PlayUpdateReadyBanner(onCompleteUpdate = onCompleteUpdate)
+            }
+
             // Hero Banner Card
-            HeroBannerCard()
+            HeroBannerCard(isOnlineMode = state.isOnlineMode)
 
             // Ganj Poet & Book Scope Section
             PoetScopeCard(
@@ -395,8 +414,12 @@ fun SetupScreen(
 
 @Composable
 private fun AccountHeaderBar(
+    isSignedIn: Boolean,
     displayName: String,
-    onSignOut: () -> Unit
+    playUpdateState: PlayUpdateUiState,
+    onOpenSignIn: () -> Unit,
+    onSignOut: () -> Unit,
+    onCheckForUpdate: () -> Unit
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -419,33 +442,126 @@ private fun AccountHeaderBar(
                 Icon(
                     imageVector = Icons.Filled.AccountCircle,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (isSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(24.dp)
                 )
                 Text(
-                    text = displayName,
+                    text = if (isSignedIn) displayName else stringResource(R.string.auth_guest_label),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            TextButton(
-                onClick = onSignOut,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (playUpdateState == PlayUpdateUiState.DOWNLOADING) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp)
+                            .size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    IconButton(
+                        onClick = onCheckForUpdate,
+                        modifier = Modifier.testTag("check_play_update_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SystemUpdateAlt,
+                            contentDescription = stringResource(R.string.update_check_button),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                if (isSignedIn) {
+                    TextButton(
+                        onClick = onSignOut,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("sign_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = stringResource(R.string.sign_out_button),
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.sign_out_button),
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                } else {
+                    TextButton(
+                        onClick = onOpenSignIn,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("optional_sign_in_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Login,
+                            contentDescription = stringResource(R.string.auth_optional_button),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.auth_optional_button),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayUpdateReadyBanner(
+    onCompleteUpdate: () -> Unit
+) {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.SystemUpdateAlt,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = stringResource(R.string.update_downloaded_banner),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = onCompleteUpdate,
                 modifier = Modifier
                     .height(48.dp)
-                    .testTag("sign_out_button")
+                    .testTag("install_play_update_button")
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                    contentDescription = stringResource(R.string.sign_out_button),
-                    tint = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(4.dp))
                 Text(
-                    text = stringResource(R.string.sign_out_button),
-                    color = MaterialTheme.colorScheme.tertiary
+                    text = stringResource(R.string.update_install_now),
+                    style = MaterialTheme.typography.labelMedium
                 )
             }
         }
@@ -614,7 +730,7 @@ private fun SavedMatchCard(
 }
 
 @Composable
-private fun HeroBannerCard() {
+private fun HeroBannerCard(isOnlineMode: Boolean) {
     Card(
         shape = MaterialTheme.shapes.large,
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -659,12 +775,27 @@ private fun HeroBannerCard() {
                         color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.9f),
                         shape = RoundedCornerShape(50)
                     ) {
-                        Text(
-                            text = stringResource(R.string.app_subtitle),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isOnlineMode) Icons.Filled.Wifi else Icons.Filled.WifiOff,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (isOnlineMode) {
+                                    stringResource(R.string.mode_online_ai)
+                                } else {
+                                    stringResource(R.string.mode_offline_ganj)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
                     }
                     Surface(
                         color = Color.White.copy(alpha = 0.16f),

@@ -2,8 +2,10 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -12,6 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +34,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.audio.PersianTtsManager
+import com.example.data.NetworkConnectivityHelper
 import com.example.data.SavedMatchRepository
 import com.example.data.ganj.GanjDatabase
 import com.example.data.ganj.GanjRepository
@@ -42,6 +47,7 @@ import com.example.ui.screens.GanjPoetPickerScreen
 import com.example.ui.screens.SetupScreen
 import com.example.ui.screens.SummaryScreen
 import com.example.ui.theme.MoshaerehTheme
+import com.example.update.PlayInAppUpdateManager
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -81,45 +87,88 @@ class MainActivity : ComponentActivity() {
 private fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
+    var showOptionalAuthScreen by rememberSaveable { mutableStateOf(false) }
 
-    if (user == null) {
-        AuthScreen(onAuthSuccess = {})
-    } else {
-        key(user.uid) {
-            AuthenticatedAppContent(
-                currentUserId = user.uid,
-                userDisplayName = user.displayName?.takeIf { it.isNotBlank() }
-                    ?: user.email?.takeIf { it.isNotBlank() }
-                    ?: "شاعر مهمان"
+    LaunchedEffect(user) {
+        if (user != null) {
+            showOptionalAuthScreen = false
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        key(user?.uid ?: "guest") {
+            MoshaerehAppContent(
+                currentUserId = user?.uid,
+                isSignedIn = user != null,
+                userDisplayName = user?.displayName?.takeIf { it.isNotBlank() }
+                    ?: user?.email?.takeIf { it.isNotBlank() }
+                    ?: "شاعر مهمان",
+                onOpenSignIn = { showOptionalAuthScreen = true }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showOptionalAuthScreen && user == null,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            AuthScreen(
+                onAuthSuccess = { showOptionalAuthScreen = false },
+                onDismiss = { showOptionalAuthScreen = false }
             )
         }
     }
 }
 
 @Composable
-private fun AuthenticatedAppContent(
-    currentUserId: String,
-    userDisplayName: String
+private fun MoshaerehAppContent(
+    currentUserId: String?,
+    isSignedIn: Boolean,
+    userDisplayName: String,
+    onOpenSignIn: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    // Lightweight Google Play Flexible In-App Updates
+    val playUpdateManager = remember(context) { PlayInAppUpdateManager(context) }
+    val playUpdateState by playUpdateManager.updateState.collectAsStateWithLifecycle()
+    val updateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { _ ->
+        playUpdateManager.resumeIfDownloaded()
+    }
+
+    DisposableEffect(playUpdateManager) {
+        playUpdateManager.register()
+        playUpdateManager.checkForFlexibleUpdate(updateLauncher)
+        onDispose {
+            playUpdateManager.unregister()
+        }
+    }
+
     val viewModel: MoshaerehViewModel = viewModel(
-        key = currentUserId,
+        key = currentUserId ?: "guest",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val networkHelper = NetworkConnectivityHelper(app)
+                val savedMatchRepo = if (currentUserId != null) {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    SavedMatchRepository(FirebaseFirestore.getInstance(databaseId))
+                } else {
+                    null
+                }
                 val ganjDao = GanjDatabase.getInstance(app).ganjDao()
                 MoshaerehViewModel(
                     currentUserId = currentUserId,
-                    savedMatchRepository = SavedMatchRepository(db),
+                    savedMatchRepository = savedMatchRepo,
                     ganjRepository = GanjRepository(ganjDao),
-                    ttsManager = PersianTtsManager(app)
+                    ttsManager = PersianTtsManager(app, networkHelper),
+                    networkHelper = networkHelper
                 )
             }
         }
@@ -141,9 +190,11 @@ private fun AuthenticatedAppContent(
             when (phase) {
                 GamePhase.SETUP -> SetupScreen(
                     state = state,
+                    isSignedIn = isSignedIn,
                     userDisplayName = userDisplayName,
                     poetsCount = poetsWithBooks.size,
                     savedMatchesState = savedMatchesState,
+                    playUpdateState = playUpdateState,
                     onOpenGanjPicker = { showGanjPicker = true },
                     onSelectAllPoets = viewModel::selectAllPoets,
                     onSetVoiceGender = viewModel::setVoiceGender,
@@ -154,8 +205,15 @@ private fun AuthenticatedAppContent(
                     onSelectStarter = viewModel::selectStarter,
                     onStartGame = viewModel::startGame,
                     onDeleteMatch = viewModel::deleteSavedMatch,
+                    onOpenSignIn = onOpenSignIn,
                     onSignOut = {
                         signOut(credentialManager = credentialManager, scope = scope)
+                    },
+                    onCheckForUpdate = {
+                        playUpdateManager.checkForFlexibleUpdate(updateLauncher)
+                    },
+                    onCompleteUpdate = {
+                        playUpdateManager.completeUpdate()
                     }
                 )
 
@@ -187,7 +245,7 @@ private fun AuthenticatedAppContent(
                     onSpeakTurn = viewModel::speakTurn,
                     onPlayAllVerses = viewModel::playAllVerses,
                     onStopSpeaking = viewModel::stopSpeaking,
-                    onRetryCloudSave = viewModel::saveCurrentMatchToCloud,
+                    onRetryCloudSave = viewModel::saveCurrentMatch,
                     onPlayAgain = viewModel::startGame,
                     onBackToSetup = viewModel::backToSetup
                 )

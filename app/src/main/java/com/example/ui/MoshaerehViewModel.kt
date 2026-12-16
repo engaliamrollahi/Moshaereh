@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.PersianTtsManager
 import com.example.data.AiPoetryRepository
+import com.example.data.NetworkConnectivityHelper
+import com.example.data.OfflinePoetryRepository
 import com.example.data.SavedMatch
 import com.example.data.SavedMatchRepository
 import com.example.data.ganj.GanjRepository
@@ -16,6 +18,7 @@ import com.example.domain.HintSuggestion
 import com.example.domain.LetterSelectionMode
 import com.example.domain.MoshaerehUiState
 import com.example.domain.PersianAlphabet
+import com.example.domain.PersianSpellCorrector
 import com.example.domain.PlayerSide
 import com.example.domain.PoetryTurn
 import com.example.domain.RetryAction
@@ -25,7 +28,6 @@ import com.example.domain.TtsPlaybackState
 import com.example.domain.VoiceGender
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,14 +46,18 @@ private const val POINTS_AI_TURN = 10
 private const val HINT_PENALTY = 3
 
 class MoshaerehViewModel(
-    private val currentUserId: String,
-    private val savedMatchRepository: SavedMatchRepository,
+    private val currentUserId: String?,
+    private val savedMatchRepository: SavedMatchRepository?,
     private val ganjRepository: GanjRepository,
     private val ttsManager: PersianTtsManager,
-    private val repository: AiPoetryRepository = AiPoetryRepository()
+    private val networkHelper: NetworkConnectivityHelper,
+    private val repository: AiPoetryRepository = AiPoetryRepository(),
+    private val offlineRepository: OfflinePoetryRepository = OfflinePoetryRepository(ganjRepository)
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(MoshaerehUiState())
+    private val _uiState = MutableStateFlow(
+        MoshaerehUiState(isOnlineMode = networkHelper.isOnline())
+    )
     val uiState: StateFlow<MoshaerehUiState> = _uiState.asStateFlow()
 
     val ttsPlaybackState: StateFlow<TtsPlaybackState> = ttsManager.playbackState
@@ -65,37 +71,56 @@ class MoshaerehViewModel(
             )
 
     val savedMatchesState: StateFlow<SavedMatchesUiState> =
-        savedMatchRepository.observeMatches(currentUserId)
-            .map<List<SavedMatch>, SavedMatchesUiState> { matches ->
-                SavedMatchesUiState.Success(matches)
-            }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing saved matches", rootError)
-                emit(
-                    SavedMatchesUiState.Error(
-                        rootError.localizedMessage ?: "خطا در دریافت تاریخچه مشاعره‌ها."
+        if (currentUserId != null && savedMatchRepository != null) {
+            savedMatchRepository.observeMatches(currentUserId)
+                .map<List<SavedMatch>, SavedMatchesUiState> { matches ->
+                    SavedMatchesUiState.Success(matches)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing saved matches", rootError)
+                    emit(
+                        SavedMatchesUiState.Error(
+                            rootError.localizedMessage ?: "خطا در دریافت تاریخچه مشاعره‌ها."
+                        )
                     )
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                    initialValue = SavedMatchesUiState.Loading
                 )
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = SavedMatchesUiState.Loading
-            )
+        } else {
+            ganjRepository.localMatches
+                .map<List<SavedMatch>, SavedMatchesUiState> { matches ->
+                    SavedMatchesUiState.Success(matches)
+                }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    emit(SavedMatchesUiState.Success(emptyList()))
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                    initialValue = SavedMatchesUiState.Loading
+                )
+        }
 
     init {
         viewModelScope.launch {
             try {
                 ganjRepository.ensureSeeded()
+                if (networkHelper.isOnline()) {
+                    ganjRepository.syncGanjoorPoetImagesIfOnline()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Failed seeding Ganj database", e)
+                Log.e(TAG, "Failed initializing Ganj database", e)
             }
         }
     }
@@ -171,7 +196,6 @@ class MoshaerehViewModel(
         ttsManager.speakVerse(
             turnId = turn.id,
             verse = turn.verse,
-            poet = turn.poet,
             voiceGender = _uiState.value.voiceGender
         )
     }
@@ -195,9 +219,11 @@ class MoshaerehViewModel(
         ttsManager.stop()
         val startLetter = _uiState.value.selectedStartLetter
         val starter = _uiState.value.starterRole
+        val onlineNow = networkHelper.isOnline()
         _uiState.update {
             it.copy(
                 phase = GamePhase.PLAYING,
+                isOnlineMode = onlineNow,
                 currentRequiredLetter = startLetter,
                 turns = emptyList(),
                 userInput = "",
@@ -223,11 +249,36 @@ class MoshaerehViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(aiCallState = AiCallState.Thinking) }
             try {
-                val result = repository.generateOpeningVerse(
-                    startLetter = startLetter,
-                    selectedPoetName = snapshot.selectedPoetName,
-                    selectedBookTitle = snapshot.selectedBookTitle
-                )
+                val online = networkHelper.isOnline()
+                val result = if (online) {
+                    try {
+                        repository.generateOpeningVerse(
+                            startLetter = startLetter,
+                            selectedPoetName = snapshot.selectedPoetName,
+                            selectedBookTitle = snapshot.selectedBookTitle
+                        ).also {
+                            _uiState.update { s -> s.copy(isOnlineMode = true) }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Online opening failed, using offline Ganj DB fallback", e)
+                        _uiState.update { s -> s.copy(isOnlineMode = false) }
+                        offlineRepository.generateOpeningVerse(
+                            startLetter = startLetter,
+                            selectedPoetId = snapshot.selectedPoetId,
+                            selectedBookTitle = snapshot.selectedBookTitle
+                        )
+                    }
+                } else {
+                    _uiState.update { s -> s.copy(isOnlineMode = false) }
+                    offlineRepository.generateOpeningVerse(
+                        startLetter = startLetter,
+                        selectedPoetId = snapshot.selectedPoetId,
+                        selectedBookTitle = snapshot.selectedBookTitle
+                    )
+                }
+
                 val endLetter = PersianAlphabet.lastLetter(result.verse) ?: startLetter
                 val actualStart = PersianAlphabet.firstLetter(result.verse) ?: startLetter
                 val aiTurn = PoetryTurn(
@@ -251,16 +302,8 @@ class MoshaerehViewModel(
                 }
                 if (_uiState.value.autoReadEnabled) {
                     speakTurn(aiTurn)
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Opening verse timed out", e)
-                _uiState.update {
-                    it.copy(
-                        aiCallState = AiCallState.Error(
-                            message = "زمان پاسخ‌گویی هوش مصنوعی به پایان رسید. لطفاً دوباره تلاش کنید.",
-                            retryAction = RetryAction.AI_OPENING
-                        )
-                    )
+                } else {
+                    ttsManager.prefetchVerse(aiTurn.verse, _uiState.value.voiceGender)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -269,7 +312,7 @@ class MoshaerehViewModel(
                 _uiState.update {
                     it.copy(
                         aiCallState = AiCallState.Error(
-                            message = e.localizedMessage ?: "خطا در دریافت شعر آغازین از هوش مصنوعی.",
+                            message = e.localizedMessage ?: "خطا در دریافت شعر آغازین.",
                             retryAction = RetryAction.AI_OPENING
                         )
                     )
@@ -297,41 +340,6 @@ class MoshaerehViewModel(
             return
         }
 
-        val firstChar = PersianAlphabet.firstLetter(trimmed)
-        if (firstChar == null) {
-            _uiState.update { it.copy(inputError = "لطفاً شعر را با حروف فارسی وارد کنید.") }
-            return
-        }
-
-        val required = state.currentRequiredLetter
-        if (firstChar != required) {
-            _uiState.update {
-                it.copy(
-                    inputError = "شعر شما با حرف «$firstChar» شروع شده، اما باید با حرف «$required» (${PersianAlphabet.displayName(required)}) شروع شود."
-                )
-            }
-            return
-        }
-
-        val endChar = PersianAlphabet.lastLetter(trimmed)
-        if (endChar == null) {
-            _uiState.update { it.copy(inputError = "حرف پایانی معتبری در شعر یافت نشد.") }
-            return
-        }
-
-        val normalizedInput = PersianAlphabet.normalizedForComparison(trimmed)
-        val isDuplicate = state.turns.any {
-            PersianAlphabet.normalizedForComparison(it.verse) == normalizedInput
-        }
-        if (isDuplicate) {
-            _uiState.update {
-                it.copy(inputError = "این بیت قبلاً در همین مشاعره استفاده شده است! بیت دیگری بگویید.")
-            }
-            return
-        }
-
-        val previousVerses = state.turns.map { it.verse }
-
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -340,14 +348,101 @@ class MoshaerehViewModel(
                 )
             }
             try {
-                val aiResult = repository.validateAndReply(
-                    userVerse = trimmed,
-                    requiredStartLetter = required,
-                    expectedAiStartLetter = endChar,
-                    previousVerses = previousVerses,
-                    selectedPoetName = state.selectedPoetName,
-                    selectedBookTitle = state.selectedBookTitle
-                )
+                // 1. Run local Ganjoor database spell auto-correction FIRST
+                val allDbVerses = ganjRepository.getAllVerses()
+                val dbCorrection = PersianSpellCorrector.correctAgainstDatabase(trimmed, allDbVerses)
+                var effectiveVerse = dbCorrection.correctedVerse
+                var wasAutoCorrected = dbCorrection.wasAutoCorrected
+
+                val firstChar = PersianAlphabet.firstLetter(effectiveVerse)
+                if (firstChar == null) {
+                    _uiState.update {
+                        it.copy(
+                            inputError = "لطفاً شعر را با حروف فارسی وارد کنید.",
+                            aiCallState = AiCallState.Idle
+                        )
+                    }
+                    return@launch
+                }
+
+                val required = state.currentRequiredLetter
+                if (firstChar != required) {
+                    _uiState.update {
+                        it.copy(
+                            inputError = "شعر شما با حرف «$firstChar» شروع شده، اما باید با حرف «$required» (${PersianAlphabet.displayName(required)}) شروع شود.",
+                            aiCallState = AiCallState.Idle
+                        )
+                    }
+                    return@launch
+                }
+
+                var endChar = PersianAlphabet.lastLetter(effectiveVerse)
+                if (endChar == null) {
+                    _uiState.update {
+                        it.copy(
+                            inputError = "حرف پایانی معتبری در شعر یافت نشد.",
+                            aiCallState = AiCallState.Idle
+                        )
+                    }
+                    return@launch
+                }
+
+                val normalizedInput = PersianAlphabet.normalizedForComparison(effectiveVerse)
+                val isDuplicate = state.turns.any {
+                    PersianAlphabet.normalizedForComparison(it.verse) == normalizedInput
+                }
+                if (isDuplicate) {
+                    _uiState.update {
+                        it.copy(
+                            inputError = "این بیت قبلاً در همین مشاعره استفاده شده است! بیت دیگری بگویید.",
+                            aiCallState = AiCallState.Idle
+                        )
+                    }
+                    return@launch
+                }
+
+                val previousVerses = state.turns.map { it.verse }
+                val online = networkHelper.isOnline()
+
+                val aiResult = if (online) {
+                    try {
+                        repository.validateAndReply(
+                            userVerse = effectiveVerse,
+                            requiredStartLetter = required,
+                            expectedAiStartLetter = endChar,
+                            previousVerses = previousVerses,
+                            selectedPoetName = state.selectedPoetName,
+                            selectedBookTitle = state.selectedBookTitle
+                        ).also {
+                            _uiState.update { s -> s.copy(isOnlineMode = true) }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Online AI reply failed, falling back to offline Ganj DB", e)
+                        _uiState.update { s -> s.copy(isOnlineMode = false) }
+                        offlineRepository.validateAndReply(
+                            userVerse = effectiveVerse,
+                            expectedAiStartLetter = endChar,
+                            previousVerses = previousVerses,
+                            detectedPoetFromDb = dbCorrection.matchedPoet,
+                            detectedBookFromDb = dbCorrection.matchedBook,
+                            selectedPoetId = state.selectedPoetId,
+                            selectedBookTitle = state.selectedBookTitle
+                        )
+                    }
+                } else {
+                    _uiState.update { s -> s.copy(isOnlineMode = false) }
+                    offlineRepository.validateAndReply(
+                        userVerse = effectiveVerse,
+                        expectedAiStartLetter = endChar,
+                        previousVerses = previousVerses,
+                        detectedPoetFromDb = dbCorrection.matchedPoet,
+                        detectedBookFromDb = dbCorrection.matchedBook,
+                        selectedPoetId = state.selectedPoetId,
+                        selectedBookTitle = state.selectedBookTitle
+                    )
+                }
 
                 if (!aiResult.isValidVerse) {
                     _uiState.update {
@@ -361,20 +456,38 @@ class MoshaerehViewModel(
                     return@launch
                 }
 
-                val isCouplet = aiResult.isFullCouplet || trimmed.contains("/") || trimmed.contains("\n")
+                // Apply online spell correction if DB didn't already replace it and AI returned a valid corrected spelling
+                if (!wasAutoCorrected &&
+                    aiResult.correctedUserVerse.isNotBlank() &&
+                    PersianAlphabet.normalizedForComparison(aiResult.correctedUserVerse) != PersianAlphabet.normalizedForComparison(effectiveVerse) &&
+                    PersianAlphabet.firstLetter(aiResult.correctedUserVerse) == required
+                ) {
+                    effectiveVerse = aiResult.correctedUserVerse
+                    endChar = PersianAlphabet.lastLetter(effectiveVerse) ?: endChar
+                    wasAutoCorrected = true
+                }
+
+                val isCouplet = aiResult.isFullCouplet || effectiveVerse.contains("/") || effectiveVerse.contains("\n")
                 val earnedPoints = if (isCouplet) POINTS_FULL_COUPLET else POINTS_SINGLE_HEMISTICH
+
+                val finalUserPoet = dbCorrection.matchedPoet?.takeIf { it.isNotBlank() }
+                    ?: aiResult.detectedPoet.ifBlank { "سروده کاربر" }
+                val finalUserBook = dbCorrection.matchedBook?.takeIf { it.isNotBlank() }
+                    ?: aiResult.detectedBook
 
                 val userTurnId = state.turns.size + 1
                 val userTurn = PoetryTurn(
                     id = userTurnId,
                     player = PlayerSide.USER,
-                    verse = trimmed,
-                    poet = aiResult.detectedPoet,
-                    book = aiResult.detectedBook,
-                    startLetter = firstChar,
+                    verse = effectiveVerse,
+                    poet = finalUserPoet,
+                    book = finalUserBook,
+                    startLetter = PersianAlphabet.firstLetter(effectiveVerse) ?: firstChar,
                     endLetter = endChar,
                     pointsEarned = earnedPoints,
-                    isFullCouplet = isCouplet
+                    isFullCouplet = isCouplet,
+                    wasAutoCorrected = wasAutoCorrected,
+                    originalInput = if (wasAutoCorrected) trimmed else ""
                 )
 
                 if (aiResult.aiVerse.isBlank()) {
@@ -385,7 +498,7 @@ class MoshaerehViewModel(
                             userInput = "",
                             activeHint = null,
                             aiCallState = AiCallState.Error(
-                                message = "هوش مصنوعی نتوانست بیتی با حرف «$endChar» پیدا کند.",
+                                message = "بیتی با حرف «$endChar» یافت نشد.",
                                 retryAction = RetryAction.NONE
                             )
                         )
@@ -421,16 +534,8 @@ class MoshaerehViewModel(
                 }
                 if (_uiState.value.autoReadEnabled) {
                     speakTurn(aiTurn)
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Submit verse timed out", e)
-                _uiState.update {
-                    it.copy(
-                        aiCallState = AiCallState.Error(
-                            message = "زمان پاسخ‌گویی به پایان رسید. لطفاً دوباره ارسال کنید.",
-                            retryAction = RetryAction.USER_SUBMIT
-                        )
-                    )
+                } else {
+                    ttsManager.prefetchVerse(aiTurn.verse, _uiState.value.voiceGender)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -439,7 +544,7 @@ class MoshaerehViewModel(
                 _uiState.update {
                     it.copy(
                         aiCallState = AiCallState.Error(
-                            message = e.localizedMessage ?: "خطا در برقراری ارتباط با هوش مصنوعی.",
+                            message = e.localizedMessage ?: "خطا در پردازش بیت.",
                             retryAction = RetryAction.USER_SUBMIT
                         )
                     )
@@ -463,12 +568,39 @@ class MoshaerehViewModel(
                 )
             }
             try {
-                val hint = repository.generateHint(
-                    requiredLetter = requiredLetter,
-                    previousVerses = previousVerses,
-                    selectedPoetName = state.selectedPoetName,
-                    selectedBookTitle = state.selectedBookTitle
-                )
+                val online = networkHelper.isOnline()
+                val hint = if (online) {
+                    try {
+                        repository.generateHint(
+                            requiredLetter = requiredLetter,
+                            previousVerses = previousVerses,
+                            selectedPoetName = state.selectedPoetName,
+                            selectedBookTitle = state.selectedBookTitle
+                        ).also {
+                            _uiState.update { s -> s.copy(isOnlineMode = true) }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Online hint failed, using offline Ganj DB hint", e)
+                        _uiState.update { s -> s.copy(isOnlineMode = false) }
+                        offlineRepository.generateHint(
+                            requiredLetter = requiredLetter,
+                            previousVerses = previousVerses,
+                            selectedPoetId = state.selectedPoetId,
+                            selectedBookTitle = state.selectedBookTitle
+                        )
+                    }
+                } else {
+                    _uiState.update { s -> s.copy(isOnlineMode = false) }
+                    offlineRepository.generateHint(
+                        requiredLetter = requiredLetter,
+                        previousVerses = previousVerses,
+                        selectedPoetId = state.selectedPoetId,
+                        selectedBookTitle = state.selectedBookTitle
+                    )
+                }
+
                 _uiState.update { current ->
                     current.copy(
                         isHintLoading = false,
@@ -480,17 +612,6 @@ class MoshaerehViewModel(
                             suggestedVerse = hint.suggestedVerse,
                             poet = hint.poet,
                             book = hint.book
-                        )
-                    )
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Hint timed out", e)
-                _uiState.update {
-                    it.copy(
-                        isHintLoading = false,
-                        aiCallState = AiCallState.Error(
-                            message = "دریافت راهنمایی زمان‌بر شد. لطفاً دوباره تلاش کنید.",
-                            retryAction = RetryAction.HINT
                         )
                     )
                 }
@@ -560,10 +681,10 @@ class MoshaerehViewModel(
                 isHintLoading = false
             )
         }
-        saveCurrentMatchToCloud()
+        saveCurrentMatch()
     }
 
-    fun saveCurrentMatchToCloud() {
+    fun saveCurrentMatch() {
         val snapshot = _uiState.value
         if (snapshot.turns.isEmpty() || snapshot.cloudSaveStatus is CloudSaveStatus.Saving || snapshot.cloudSaveStatus is CloudSaveStatus.Saved) {
             return
@@ -571,35 +692,65 @@ class MoshaerehViewModel(
 
         viewModelScope.launch {
             _uiState.update { it.copy(cloudSaveStatus = CloudSaveStatus.Saving) }
-            val result = savedMatchRepository.saveMatch(
-                startLetter = snapshot.selectedStartLetter,
-                starterRole = snapshot.starterRole.name,
-                userScore = snapshot.userScore,
-                aiScore = snapshot.aiScore,
-                userVerseCount = snapshot.userVerseCount,
-                aiVerseCount = snapshot.aiVerseCount,
-                hintsUsed = snapshot.hintsUsed,
-                surrendered = snapshot.surrenderedByUser,
-                lastVersePreview = snapshot.lastTurn?.verse.orEmpty()
-            )
-            _uiState.update { current ->
-                result.fold(
-                    onSuccess = { current.copy(cloudSaveStatus = CloudSaveStatus.Saved) },
-                    onFailure = { error ->
-                        current.copy(
+
+            if (currentUserId != null && savedMatchRepository != null && networkHelper.isOnline()) {
+                val result = savedMatchRepository.saveMatch(
+                    startLetter = snapshot.selectedStartLetter,
+                    starterRole = snapshot.starterRole.name,
+                    userScore = snapshot.userScore,
+                    aiScore = snapshot.aiScore,
+                    userVerseCount = snapshot.userVerseCount,
+                    aiVerseCount = snapshot.aiVerseCount,
+                    hintsUsed = snapshot.hintsUsed,
+                    surrendered = snapshot.surrenderedByUser,
+                    lastVersePreview = snapshot.lastTurn?.verse.orEmpty()
+                )
+                _uiState.update { current ->
+                    result.fold(
+                        onSuccess = { current.copy(cloudSaveStatus = CloudSaveStatus.Saved) },
+                        onFailure = { error ->
+                            current.copy(
+                                cloudSaveStatus = CloudSaveStatus.Error(
+                                    error.localizedMessage ?: "خطا در ذخیره امتیاز."
+                                )
+                            )
+                        }
+                    )
+                }
+            } else {
+                try {
+                    ganjRepository.saveLocalMatch(
+                        startLetter = snapshot.selectedStartLetter,
+                        starterRole = snapshot.starterRole.name,
+                        userScore = snapshot.userScore,
+                        aiScore = snapshot.aiScore,
+                        userVerseCount = snapshot.userVerseCount,
+                        aiVerseCount = snapshot.aiVerseCount,
+                        hintsUsed = snapshot.hintsUsed,
+                        surrendered = snapshot.surrenderedByUser,
+                        lastVersePreview = snapshot.lastTurn?.verse.orEmpty()
+                    )
+                    _uiState.update { it.copy(cloudSaveStatus = CloudSaveStatus.Saved) }
+                } catch (e: Exception) {
+                    _uiState.update {
+                        it.copy(
                             cloudSaveStatus = CloudSaveStatus.Error(
-                                error.localizedMessage ?: "خطا در ذخیره امتیاز در فضای ابری."
+                                e.localizedMessage ?: "خطا در ذخیره محلی امتیاز."
                             )
                         )
                     }
-                )
+                }
             }
         }
     }
 
     fun deleteSavedMatch(matchId: String) {
         viewModelScope.launch {
-            savedMatchRepository.deleteMatch(matchId)
+            if (currentUserId != null && savedMatchRepository != null && !matchId.startsWith("local_")) {
+                savedMatchRepository.deleteMatch(matchId)
+            } else {
+                ganjRepository.deleteLocalMatch(matchId)
+            }
         }
     }
 
@@ -608,6 +759,7 @@ class MoshaerehViewModel(
         _uiState.update {
             it.copy(
                 phase = GamePhase.SETUP,
+                isOnlineMode = networkHelper.isOnline(),
                 turns = emptyList(),
                 userInput = "",
                 inputError = null,
