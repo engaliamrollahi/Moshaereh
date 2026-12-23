@@ -51,7 +51,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -105,39 +104,31 @@ fun GanjPoetPickerScreen(
     BackHandler { onClose() }
 
     var searchQuery by remember { mutableStateOf("") }
-    // -1 means "همه" (All centuries), otherwise matches centuryOrder
-    var selectedCenturyOrder by remember { mutableIntStateOf(-1) }
     var activePoetForBooks by remember { mutableStateOf<PoetWithBooks?>(null) }
 
     val featuredPoets = remember(poetsWithBooks) {
         poetsWithBooks.filter { it.poet.isFeatured }
     }
 
-    val centuries = remember(poetsWithBooks) {
-        poetsWithBooks
-            .map { it.poet.centuryOrder to it.poet.centuryLabel }
-            .distinctBy { it.first }
-            .sortedBy { it.first }
-    }
-
-    val filteredPoets = remember(poetsWithBooks, searchQuery, selectedCenturyOrder) {
+    val filteredPoets = remember(poetsWithBooks, searchQuery) {
         val query = searchQuery.trim()
-        poetsWithBooks.filter { item ->
-            val matchesCentury = if (query.isNotBlank() || selectedCenturyOrder == -1) {
-                true
-            } else {
-                item.poet.centuryOrder == selectedCenturyOrder
-            }
-            val matchesQuery = if (query.isBlank()) {
-                true
-            } else {
+        if (query.isBlank()) {
+            poetsWithBooks
+        } else {
+            poetsWithBooks.filter { item ->
                 item.poet.name.contains(query, ignoreCase = true) ||
                     item.poet.fullName.contains(query, ignoreCase = true) ||
                     item.poet.centuryLabel.contains(query, ignoreCase = true) ||
                     item.books.any { book -> book.title.contains(query, ignoreCase = true) }
             }
-            matchesCentury && matchesQuery
         }
+    }
+
+    val poetsByCentury = remember(filteredPoets) {
+        filteredPoets
+            .groupBy { it.poet.centuryOrder to it.poet.centuryLabel }
+            .entries
+            .sortedBy { it.key.first }
     }
 
     Box(
@@ -352,40 +343,8 @@ fun GanjPoetPickerScreen(
                     }
                 }
 
-                // Century Tabs Strip (like screenshot's قرن سوم، قرن چهارم، ...)
-                if (searchQuery.isBlank() && centuries.isNotEmpty()) {
-                    item(span = { GridItemSpan(3) }) {
-                        Column {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                item {
-                                    CenturyTabItem(
-                                        label = "همه قرن‌ها",
-                                        selected = selectedCenturyOrder == -1,
-                                        onClick = { selectedCenturyOrder = -1 }
-                                    )
-                                }
-                                items(centuries, key = { it.first }) { (order, label) ->
-                                    CenturyTabItem(
-                                        label = label,
-                                        selected = selectedCenturyOrder == order,
-                                        onClick = { selectedCenturyOrder = order }
-                                    )
-                                }
-                            }
-                            HorizontalDivider(
-                                color = GanjOutline.copy(alpha = 0.5f),
-                                thickness = 1.dp
-                            )
-                        }
-                    }
-                }
-
                 // Empty search state
-                if (filteredPoets.isEmpty()) {
+                if (poetsByCentury.isEmpty()) {
                     item(span = { GridItemSpan(3) }) {
                         Column(
                             modifier = Modifier
@@ -409,12 +368,28 @@ fun GanjPoetPickerScreen(
                         }
                     }
                 } else {
-                    items(filteredPoets, key = { it.poet.id }) { item ->
-                        PoetGridMedallionCard(
-                            item = item,
-                            isSelected = selectedPoetId == item.poet.id,
-                            onClick = { activePoetForBooks = item }
-                        )
+                    // All century sections displayed directly in main scrollable view (no tabs)
+                    poetsByCentury.forEach { (centuryKey, sectionPoets) ->
+                        val (order, label) = centuryKey
+                        item(
+                            key = "century_header_$order",
+                            span = { GridItemSpan(3) }
+                        ) {
+                            CenturySectionHeader(
+                                label = label,
+                                count = sectionPoets.size
+                            )
+                        }
+                        items(
+                            items = sectionPoets,
+                            key = { "poet_${order}_${it.poet.id}" }
+                        ) { item ->
+                            PoetGridMedallionCard(
+                                item = item,
+                                isSelected = selectedPoetId == item.poet.id,
+                                onClick = { activePoetForBooks = item }
+                            )
+                        }
                     }
                 }
             }
@@ -492,34 +467,56 @@ private fun FeaturedPoetMedallion(
 }
 
 @Composable
-private fun CenturyTabItem(
+private fun CenturySectionHeader(
     label: String,
-    selected: Boolean,
-    onClick: () -> Unit
+    count: Int
 ) {
     Column(
         modifier = Modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 6.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-        horizontalAlignment = Alignment.CenterHorizontally
+            .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-            ),
-            color = if (selected) GanjInk else GanjMuted
-        )
-        Box(
+        Row(
             modifier = Modifier
-                .width(52.dp)
-                .height(3.dp)
-                .clip(RoundedCornerShape(50))
-                .background(if (selected) GanjGold else Color.Transparent)
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(GanjGold)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = GanjInk
+                )
+            }
+            Surface(
+                color = GanjSurfaceElevated,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, GanjOutline.copy(alpha = 0.6f))
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_poets_count_fmt, count),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = GanjGoldLight,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                )
+            }
+        }
+        HorizontalDivider(
+            color = GanjOutline.copy(alpha = 0.45f),
+            thickness = 1.dp
         )
     }
 }

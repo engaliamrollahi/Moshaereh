@@ -12,7 +12,34 @@
     <string name="starter_user">من شروع می‌کنم</string>
     <string name="starter_ai">هوش مصنوعی شروع کند</string>
     <string name="start_game_button">آغاز مشاعره</string>
-    <string name="version_label">نسخه ۱.۴</string>
+    <string name="version_label">نسخه ۱.۵</string>
+
+    <string name="menu_section_title">منوی اصلی و تنظیمات</string>
+    <string name="menu_section_subtitle">هر بخش را می‌توانید از تنظیمات اختصاصی خودش تغییر دهید</string>
+    <string name="menu_poet_title">شاعر و کتاب</string>
+    <string name="menu_letter_title">حرف آغازین</string>
+    <string name="menu_starter_title">شروع‌کننده بازی</string>
+    <string name="menu_voice_title">صدا و خوانش</string>
+    <string name="menu_history_title">تاریخچه مشاعره‌ها</string>
+    <string name="menu_account_title">حساب و به‌روزرسانی</string>
+    <string name="menu_done_button">تایید و بازگشت</string>
+
+    <string name="settings_rules_title">قوانین و راهنمای کوتاه</string>
+    <string name="settings_rules_body">• هر بیت جدید باید با حرف پایانی بیت قبلی آغاز شود.\n• غلط‌های املایی رایج به‌صورت خودکار از گنجینه داخلی اصلاح می‌شوند.\n• در صورت قطع اینترنت، بازی، راهنمایی و خوانش آفلاین فعال می‌مانند.\n• امتیاز مصراع ۱۰، بیت کامل ۱۵ و استفاده از راهنمایی ۳- امتیاز دارد.</string>
+    <string name="settings_tts_subtitle">پخش صوتی سریع ابیات شما و هوش مصنوعی بدون خواندن متن اضافه</string>
+    <string name="settings_account_subtitle">مدیریت حساب گوگل، وضعیت اتصال و بررسی نسخه جدید</string>
+    <string name="settings_history_subtitle">مشاهده و مدیریت امتیازات و مشاعره‌های ثبت‌شده</string>
+    <string name="settings_poets_count_fmt">%1$d شاعر</string>
+    <string name="settings_matches_count_fmt">%1$d دور</string>
+    <string name="settings_tts_on">فعال</string>
+    <string name="settings_tts_off">خاموش</string>
+    <string name="settings_starter_user_short">شما</string>
+    <string name="settings_starter_ai_short">هوش مصنوعی</string>
+    <string name="settings_all_poets_short">همه شاعران</string>
+    <string name="settings_manual_short">دستی</string>
+    <string name="settings_random_short">تصادفی</string>
+    <string name="settings_update_checking_hint">به‌روزرسانی کم‌حجم از طریق گوگل‌پلی بررسی می‌شود.</string>
+    <string name="settings_update_downloading">در حال دریافت به‌روزرسانی کم‌حجم...</string>
 
     <string name="poet_scope_title">قلمرو شاعر و کتاب (گنج سخنوران)</string>
     <string name="poet_scope_all">همه شاعران (مشاعره آزاد)</string>

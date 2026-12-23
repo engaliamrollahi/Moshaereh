@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,21 +26,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Login
-import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wifi
@@ -52,22 +45,22 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,15 +70,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.SavedMatch
 import com.example.domain.LetterSelectionMode
 import com.example.domain.MoshaerehUiState
-import com.example.domain.PersianAlphabet
 import com.example.domain.SavedMatchesUiState
 import com.example.domain.StarterRole
 import com.example.domain.VoiceGender
@@ -95,10 +85,9 @@ import com.example.ui.theme.GanjInk
 import com.example.ui.theme.GanjMuted
 import com.example.ui.theme.GanjSurface
 import com.example.ui.theme.GanjVermilion
-import com.example.ui.theme.LalezarDisplayFont
 import com.example.update.PlayUpdateUiState
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SetupScreen(
     state: MoshaerehUiState,
@@ -124,6 +113,41 @@ fun SetupScreen(
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
+    var activeSettingsSection by remember { mutableStateOf<SetupSettingsSection?>(null) }
+
+    val savedMatchesCount = (savedMatchesState as? SavedMatchesUiState.Success)?.matches?.size ?: 0
+    val poetSummary = when {
+        state.selectedPoetName.isNullOrBlank() -> stringResource(R.string.settings_all_poets_short)
+        state.selectedBookTitle.isNullOrBlank() -> state.selectedPoetName
+        else -> "${state.selectedPoetName} • ${state.selectedBookTitle}"
+    }
+    val letterSummary = if (state.letterSelectionMode == LetterSelectionMode.MANUAL) {
+        "${stringResource(R.string.settings_manual_short)} • «${state.selectedStartLetter}»"
+    } else {
+        "${stringResource(R.string.settings_random_short)} • «${state.selectedStartLetter}»"
+    }
+    val starterSummary = if (state.starterRole == StarterRole.USER) {
+        stringResource(R.string.settings_starter_user_short)
+    } else {
+        stringResource(R.string.settings_starter_ai_short)
+    }
+    val voiceSummary = buildString {
+        append(
+            if (state.voiceGender == VoiceGender.FEMALE) {
+                stringResource(R.string.tts_voice_female)
+            } else {
+                stringResource(R.string.tts_voice_male)
+            }
+        )
+        append(" • ")
+        append(
+            if (state.autoReadEnabled) {
+                stringResource(R.string.settings_tts_on)
+            } else {
+                stringResource(R.string.settings_tts_off)
+            }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -140,14 +164,10 @@ fun SetupScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Account & Lightweight Update Header Bar
-            AccountHeaderBar(
-                isSignedIn = isSignedIn,
-                displayName = userDisplayName,
-                playUpdateState = playUpdateState,
-                onOpenSignIn = onOpenSignIn,
-                onSignOut = onSignOut,
-                onCheckForUpdate = onCheckForUpdate
+            // Compact Clean Header Bar
+            MainHubTopBar(
+                isOnlineMode = state.isOnlineMode,
+                onOpenAccountSettings = { activeSettingsSection = SetupSettingsSection.ACCOUNT }
             )
 
             // Play Flexible In-App Update Ready Banner
@@ -155,223 +175,117 @@ fun SetupScreen(
                 PlayUpdateReadyBanner(onCompleteUpdate = onCompleteUpdate)
             }
 
-            // Hero Banner Card
-            HeroBannerCard(isOnlineMode = state.isOnlineMode)
+            // Hero Card with Active Setup Overview Pills
+            HeroOverviewCard(
+                poetSummary = poetSummary,
+                letterSummary = letterSummary,
+                starterSummary = starterSummary,
+                voiceSummary = voiceSummary,
+                isOnlineMode = state.isOnlineMode
+            )
 
-            // Ganj Poet & Book Scope Section
-            PoetScopeCard(
-                selectedPoetName = state.selectedPoetName,
-                selectedBookTitle = state.selectedBookTitle,
+            // Clean Main Menu Section Header (like Zaban-Eshareh organized hub)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = stringResource(R.string.menu_section_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = stringResource(R.string.menu_section_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Featured Poet Catalog Banner Entry (direct tab-free Ganj catalog)
+            PoetCatalogMenuCard(
+                poetSummary = poetSummary,
                 poetsCount = poetsCount,
+                isCustomScope = !state.selectedPoetName.isNullOrBlank(),
                 onOpenGanjPicker = onOpenGanjPicker,
                 onResetAllPoets = onSelectAllPoets
             )
 
-            // Letter Selection Mode Section
-            Text(
-                text = stringResource(R.string.letter_mode_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            // Organized 2x2 Main Menu Category Grid
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                MenuGridTile(
+                    title = stringResource(R.string.menu_letter_title),
+                    valueText = letterSummary,
+                    icon = if (state.letterSelectionMode == LetterSelectionMode.MANUAL) {
+                        Icons.Filled.EditNote
+                    } else {
+                        Icons.Filled.Casino
+                    },
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    accentContainer = MaterialTheme.colorScheme.primaryContainer,
+                    onClick = { activeSettingsSection = SetupSettingsSection.START_LETTER },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("menu_letter_settings_tile")
+                )
+                MenuGridTile(
+                    title = stringResource(R.string.menu_starter_title),
+                    valueText = starterSummary,
+                    icon = if (state.starterRole == StarterRole.USER) {
+                        Icons.Filled.Person
+                    } else {
+                        Icons.Filled.AutoAwesome
+                    },
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    accentContainer = MaterialTheme.colorScheme.secondaryContainer,
+                    onClick = { activeSettingsSection = SetupSettingsSection.STARTER },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("menu_starter_settings_tile")
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                ModeChoiceCard(
-                    title = stringResource(R.string.letter_mode_manual),
-                    icon = Icons.Filled.EditNote,
-                    selected = state.letterSelectionMode == LetterSelectionMode.MANUAL,
-                    onClick = { onSelectLetterMode(LetterSelectionMode.MANUAL) },
+                MenuGridTile(
+                    title = stringResource(R.string.menu_voice_title),
+                    valueText = voiceSummary,
+                    icon = Icons.Filled.VolumeUp,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    accentContainer = MaterialTheme.colorScheme.primaryContainer,
+                    onClick = { activeSettingsSection = SetupSettingsSection.VOICE },
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("mode_manual_button")
+                        .testTag("menu_voice_settings_tile")
                 )
-                ModeChoiceCard(
-                    title = stringResource(R.string.letter_mode_random),
-                    icon = Icons.Filled.Casino,
-                    selected = state.letterSelectionMode == LetterSelectionMode.RANDOM,
-                    onClick = { onSelectLetterMode(LetterSelectionMode.RANDOM) },
+                MenuGridTile(
+                    title = stringResource(R.string.menu_history_title),
+                    valueText = stringResource(R.string.settings_matches_count_fmt, savedMatchesCount),
+                    icon = Icons.Filled.History,
+                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    accentContainer = MaterialTheme.colorScheme.tertiaryContainer,
+                    onClick = { activeSettingsSection = SetupSettingsSection.HISTORY },
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("mode_random_button")
-                )
-            }
-
-            // Manual 32-letter Grid or Random Medallion
-            AnimatedContent(
-                targetState = state.letterSelectionMode,
-                label = "letter_mode_content"
-            ) { mode ->
-                when (mode) {
-                    LetterSelectionMode.MANUAL -> {
-                        Card(
-                            shape = MaterialTheme.shapes.large,
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.manual_grid_caption),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    SelectedLetterPill(letter = state.selectedStartLetter)
-                                }
-
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    PersianAlphabet.LETTERS.forEach { letter ->
-                                        PersianLetterChip(
-                                            letter = letter,
-                                            selected = state.selectedStartLetter == letter,
-                                            onClick = { onSelectManualLetter(letter) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    LetterSelectionMode.RANDOM -> {
-                        Card(
-                            shape = MaterialTheme.shapes.large,
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f))
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.random_letter_caption),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(88.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.radialGradient(
-                                                colors = listOf(
-                                                    MaterialTheme.colorScheme.secondaryContainer,
-                                                    MaterialTheme.colorScheme.primaryContainer
-                                                )
-                                            )
-                                        )
-                                        .border(
-                                            width = 2.dp,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            shape = CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = state.selectedStartLetter.toString(),
-                                        fontFamily = LalezarDisplayFont,
-                                        fontSize = 40.sp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-
-                                Text(
-                                    text = "حرف «${PersianAlphabet.displayName(state.selectedStartLetter)}»",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-
-                                OutlinedButton(
-                                    onClick = onRollRandomLetter,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("roll_random_letter_button"),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(text = stringResource(R.string.roll_random_button))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Starter Selection Section
-            Text(
-                text = stringResource(R.string.starter_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                ModeChoiceCard(
-                    title = stringResource(R.string.starter_user),
-                    icon = Icons.Filled.Person,
-                    selected = state.starterRole == StarterRole.USER,
-                    onClick = { onSelectStarter(StarterRole.USER) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("starter_user_button")
-                )
-                ModeChoiceCard(
-                    title = stringResource(R.string.starter_ai),
-                    icon = Icons.Filled.AutoAwesome,
-                    selected = state.starterRole == StarterRole.AI,
-                    onClick = { onSelectStarter(StarterRole.AI) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("starter_ai_button")
+                        .testTag("menu_history_settings_tile")
                 )
             }
 
-            // TTS Voice Preference Section
-            TtsSetupCard(
-                voiceGender = state.voiceGender,
-                autoReadEnabled = state.autoReadEnabled,
-                onSetVoiceGender = onSetVoiceGender,
-                onToggleAutoRead = onToggleAutoRead
+            // Full-width Account & Updates Menu Row
+            MenuListRowCard(
+                title = stringResource(R.string.menu_account_title),
+                subtitle = if (isSignedIn) userDisplayName else stringResource(R.string.auth_guest_label),
+                badgeText = stringResource(R.string.version_label),
+                icon = Icons.Filled.AccountCircle,
+                onClick = { activeSettingsSection = SetupSettingsSection.ACCOUNT },
+                modifier = Modifier.testTag("menu_account_settings_row")
             )
 
-            // Cloud Match History Section
-            CloudHistorySection(
-                savedMatchesState = savedMatchesState,
-                onDeleteMatch = onDeleteMatch
-            )
-
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
 
-        // Bottom CTA Bar
+        // Pinned Primary Start CTA Bar
         Surface(
             tonalElevation = 3.dp,
             color = MaterialTheme.colorScheme.surface,
@@ -410,113 +324,133 @@ fun SetupScreen(
             }
         }
     }
+
+    // Dedicated Modal Bottom Sheet for each settings category
+    val section = activeSettingsSection
+    if (section != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { activeSettingsSection = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            when (section) {
+                SetupSettingsSection.START_LETTER -> StartLetterSettingsSheetContent(
+                    state = state,
+                    onSelectLetterMode = onSelectLetterMode,
+                    onSelectManualLetter = onSelectManualLetter,
+                    onRollRandomLetter = onRollRandomLetter,
+                    onDismiss = { activeSettingsSection = null }
+                )
+
+                SetupSettingsSection.STARTER -> StarterSettingsSheetContent(
+                    state = state,
+                    onSelectStarter = onSelectStarter,
+                    onDismiss = { activeSettingsSection = null }
+                )
+
+                SetupSettingsSection.VOICE -> VoiceSettingsSheetContent(
+                    voiceGender = state.voiceGender,
+                    autoReadEnabled = state.autoReadEnabled,
+                    onSetVoiceGender = onSetVoiceGender,
+                    onToggleAutoRead = onToggleAutoRead,
+                    onDismiss = { activeSettingsSection = null }
+                )
+
+                SetupSettingsSection.HISTORY -> HistorySettingsSheetContent(
+                    savedMatchesState = savedMatchesState,
+                    onDeleteMatch = onDeleteMatch,
+                    onDismiss = { activeSettingsSection = null }
+                )
+
+                SetupSettingsSection.ACCOUNT -> AccountSettingsSheetContent(
+                    isSignedIn = isSignedIn,
+                    displayName = userDisplayName,
+                    isOnlineMode = state.isOnlineMode,
+                    playUpdateState = playUpdateState,
+                    onOpenSignIn = onOpenSignIn,
+                    onSignOut = onSignOut,
+                    onCheckForUpdate = onCheckForUpdate,
+                    onCompleteUpdate = onCompleteUpdate,
+                    onDismiss = { activeSettingsSection = null }
+                )
+            }
+        }
+    }
 }
 
 @Composable
-private fun AccountHeaderBar(
-    isSignedIn: Boolean,
-    displayName: String,
-    playUpdateState: PlayUpdateUiState,
-    onOpenSignIn: () -> Unit,
-    onSignOut: () -> Unit,
-    onCheckForUpdate: () -> Unit
+private fun MainHubTopBar(
+    isOnlineMode: Boolean,
+    onOpenAccountSettings: () -> Unit
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.AccountCircle,
+                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
                     contentDescription = null,
-                    tint = if (isSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(24.dp)
-                )
-                Text(
-                    text = if (isSignedIn) displayName else stringResource(R.string.auth_guest_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
                 )
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            Column {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = if (isOnlineMode) {
+                        stringResource(R.string.mode_online_ai)
+                    } else {
+                        stringResource(R.string.mode_offline_ganj)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(50)
             ) {
-                if (playUpdateState == PlayUpdateUiState.DOWNLOADING) {
-                    CircularProgressIndicator(
-                        modifier = Modifier
-                            .padding(horizontal = 8.dp)
-                            .size(18.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    IconButton(
-                        onClick = onCheckForUpdate,
-                        modifier = Modifier.testTag("check_play_update_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SystemUpdateAlt,
-                            contentDescription = stringResource(R.string.update_check_button),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                if (isSignedIn) {
-                    TextButton(
-                        onClick = onSignOut,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("sign_out_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = stringResource(R.string.sign_out_button),
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.sign_out_button),
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
-                } else {
-                    TextButton(
-                        onClick = onOpenSignIn,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("optional_sign_in_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Login,
-                            contentDescription = stringResource(R.string.auth_optional_button),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.auth_optional_button),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
+                Text(
+                    text = stringResource(R.string.version_label),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            IconButton(
+                onClick = onOpenAccountSettings,
+                modifier = Modifier.testTag("top_bar_settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = stringResource(R.string.menu_account_title),
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(22.dp)
+                )
             }
         }
     }
@@ -568,169 +502,15 @@ private fun PlayUpdateReadyBanner(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CloudHistorySection(
-    savedMatchesState: SavedMatchesUiState,
-    onDeleteMatch: (String) -> Unit
+private fun HeroOverviewCard(
+    poetSummary: String,
+    letterSummary: String,
+    starterSummary: String,
+    voiceSummary: String,
+    isOnlineMode: Boolean
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.History,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = stringResource(R.string.history_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-        }
-
-        when (savedMatchesState) {
-            SavedMatchesUiState.Loading -> {
-                Card(
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(
-                            text = stringResource(R.string.history_loading),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            is SavedMatchesUiState.Error -> {
-                Card(
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = savedMatchesState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(14.dp)
-                    )
-                }
-            }
-
-            is SavedMatchesUiState.Success -> {
-                if (savedMatchesState.matches.isEmpty()) {
-                    Card(
-                        shape = MaterialTheme.shapes.medium,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = stringResource(R.string.history_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    }
-                } else {
-                    savedMatchesState.matches.take(5).forEach { match ->
-                        SavedMatchCard(
-                            match = match,
-                            onDelete = { onDeleteMatch(match.id) }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SavedMatchCard(
-    match: SavedMatch,
-    onDelete: () -> Unit
-) {
-    Card(
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = match.startLetter,
-                    fontFamily = LalezarDisplayFont,
-                    fontSize = 22.sp,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = "شما ${match.userScore} — هوش مصنوعی ${match.aiScore}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "${match.userVerseCount} بیت شما • ${match.aiVerseCount} بیت هوش مصنوعی",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (match.lastVersePreview.isNotBlank()) {
-                    Text(
-                        text = match.lastVersePreview.replace("/", " • "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.testTag("delete_match_${match.id}")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.DeleteOutline,
-                    contentDescription = stringResource(R.string.history_delete_desc),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroBannerCard(isOnlineMode: Boolean) {
     Card(
         shape = MaterialTheme.shapes.large,
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -739,7 +519,7 @@ private fun HeroBannerCard(isOnlineMode: Boolean) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(176.dp)
+                .height(172.dp)
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_poetry_banner),
@@ -754,8 +534,8 @@ private fun HeroBannerCard(isOnlineMode: Boolean) {
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color(0xCC06282D),
-                                Color(0x9906282D),
-                                Color(0xEB041E22)
+                                Color(0xA606282D),
+                                Color(0xF0041E22)
                             )
                         )
                     )
@@ -772,7 +552,7 @@ private fun HeroBannerCard(isOnlineMode: Boolean) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.9f),
+                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.92f),
                         shape = RoundedCornerShape(50)
                     ) {
                         Row(
@@ -797,30 +577,31 @@ private fun HeroBannerCard(isOnlineMode: Boolean) {
                             )
                         }
                     }
-                    Surface(
-                        color = Color.White.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.version_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFF6E7C6),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.app_subtitle),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFF6E7C6)
+                    )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = Color(0xFFFDF7EA)
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = stringResource(R.string.setup_hero_desc),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFE7DEC9)
+                        color = Color(0xFFFDF7EA),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HeroStatusChip(text = letterSummary)
+                        HeroStatusChip(text = poetSummary)
+                        HeroStatusChip(text = "شروع: $starterSummary")
+                        HeroStatusChip(text = voiceSummary)
+                    }
                 }
             }
         }
@@ -828,187 +609,93 @@ private fun HeroBannerCard(isOnlineMode: Boolean) {
 }
 
 @Composable
-private fun ModeChoiceCard(
-    title: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val containerColor = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-    val borderColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-    }
-
+private fun HeroStatusChip(text: String) {
     Surface(
-        modifier = modifier
-            .height(56.dp)
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(role = Role.RadioButton, onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-}
-
-@Composable
-private fun SelectedLetterPill(letter: Char) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
+        color = Color.White.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(50)
     ) {
         Text(
-            text = "حرف: «$letter»",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFFF6E7C6),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
         )
     }
 }
 
 @Composable
-private fun PersianLetterChip(
-    letter: Char,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val scale by animateFloatAsState(
-        targetValue = if (selected) 1.06f else 1f,
-        animationSpec = spring(),
-        label = "letter_scale"
-    )
-    Surface(
-        modifier = Modifier
-            .size(48.dp)
-            .scale(scale)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(
-                role = Role.Button,
-                onClick = onClick
-            )
-            .testTag("letter_chip_$letter"),
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-        )
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = letter.toString(),
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = 19.sp
-                ),
-                textAlign = TextAlign.Center,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-}
-
-@Composable
-private fun PoetScopeCard(
-    selectedPoetName: String?,
-    selectedBookTitle: String?,
+private fun PoetCatalogMenuCard(
+    poetSummary: String,
     poetsCount: Int,
+    isCustomScope: Boolean,
     onOpenGanjPicker: () -> Unit,
     onResetAllPoets: () -> Unit
 ) {
-    val isAllPoets = selectedPoetName.isNullOrBlank()
-    val subtitleText = when {
-        isAllPoets -> stringResource(R.string.poet_scope_all)
-        selectedBookTitle.isNullOrBlank() -> "شاعر برگزیده: $selectedPoetName (همه آثار)"
-        else -> "$selectedPoetName • کتاب: $selectedBookTitle"
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = stringResource(R.string.poet_scope_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        Card(
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = GanjSurface),
-            border = BorderStroke(1.5.dp, GanjGold),
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = GanjSurface),
+        border = BorderStroke(1.5.dp, GanjGold),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .clickable(role = Role.Button, onClick = onOpenGanjPicker)
+            .testTag("open_ganj_picker_button")
+    ) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(MaterialTheme.shapes.large)
-                .clickable(role = Role.Button, onClick = onOpenGanjPicker)
-                .testTag("open_ganj_picker_button")
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(GanjVermilion.copy(alpha = 0.22f))
+                        .border(1.5.dp, GanjGold, CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(GanjVermilion.copy(alpha = 0.22f))
-                            .border(1.5.dp, GanjGold, CircleShape),
-                        contentAlignment = Alignment.Center
+                    Icon(
+                        imageVector = if (!isCustomScope) Icons.Filled.AllInclusive else Icons.AutoMirrored.Filled.MenuBook,
+                        contentDescription = null,
+                        tint = GanjGoldLight,
+                        modifier = Modifier.size(23.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = stringResource(R.string.menu_poet_title),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = GanjInk
+                    )
+                    Text(
+                        text = "$poetSummary • ${stringResource(R.string.settings_poets_count_fmt, poetsCount)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = GanjMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isCustomScope) {
+                    IconButton(
+                        onClick = onResetAllPoets,
+                        modifier = Modifier.testTag("reset_all_poets_button")
                     ) {
                         Icon(
-                            imageVector = if (isAllPoets) Icons.Filled.AllInclusive else Icons.AutoMirrored.Filled.MenuBook,
-                            contentDescription = null,
+                            imageVector = Icons.Filled.AllInclusive,
+                            contentDescription = stringResource(R.string.poet_scope_all),
                             tint = GanjGoldLight,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = subtitleText,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = GanjInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${stringResource(R.string.poet_scope_choose)} ($poetsCount شاعر در گنجینه)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GanjMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -1019,92 +706,163 @@ private fun PoetScopeCard(
                 )
             }
         }
+    }
+}
 
-        if (!isAllPoets) {
-            OutlinedButton(
-                onClick = onResetAllPoets,
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("reset_all_poets_button"),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+@Composable
+private fun MenuGridTile(
+    title: String,
+    valueText: String,
+    icon: ImageVector,
+    accentColor: Color,
+    accentContainer: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .height(126.dp)
+            .clip(MaterialTheme.shapes.large)
+            .clickable(role = Role.Button, onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        tonalElevation = 1.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accentContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
                 Icon(
-                    imageVector = Icons.Filled.AllInclusive,
+                    imageVector = Icons.Filled.ChevronLeft,
                     contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
-                Spacer(Modifier.width(6.dp))
-                Text(text = stringResource(R.string.poet_scope_all))
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = valueText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 }
 
 @Composable
-private fun TtsSetupCard(
-    voiceGender: VoiceGender,
-    autoReadEnabled: Boolean,
-    onSetVoiceGender: (VoiceGender) -> Unit,
-    onToggleAutoRead: () -> Unit
+private fun MenuListRowCard(
+    title: String,
+    subtitle: String,
+    badgeText: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .clickable(role = Role.Button, onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        tonalElevation = 1.dp
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
                 Icon(
-                    imageVector = Icons.Filled.VolumeUp,
+                    imageVector = Icons.Filled.ChevronLeft,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = stringResource(R.string.tts_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            FilterChip(
-                selected = autoReadEnabled,
-                onClick = onToggleAutoRead,
-                label = { Text(stringResource(R.string.tts_auto_read)) },
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("setup_autoread_chip"),
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer
-                )
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            ModeChoiceCard(
-                title = stringResource(R.string.tts_voice_female),
-                icon = Icons.Filled.RecordVoiceOver,
-                selected = voiceGender == VoiceGender.FEMALE,
-                onClick = { onSetVoiceGender(VoiceGender.FEMALE) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("voice_female_button")
-            )
-            ModeChoiceCard(
-                title = stringResource(R.string.tts_voice_male),
-                icon = Icons.Filled.RecordVoiceOver,
-                selected = voiceGender == VoiceGender.MALE,
-                onClick = { onSetVoiceGender(VoiceGender.MALE) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("voice_male_button")
-            )
         }
     }
 }
-
